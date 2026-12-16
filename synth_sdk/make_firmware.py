@@ -96,6 +96,25 @@ HOOKS = {0x019B975C: ('hook_namecmp', bytes.fromhex('18300b32')),      # instr_t
          0x019E832C: ('hook_rfp019e832c', bytes.fromhex('02e33a05')),   # CALL read_fx_param
          0x01A1CFD2: ('hook_rfp01a1cfd2', bytes.fromhex('00e3e75e')),   # CALL read_fx_param
          0x01A33FB2: ('hook_rfp01a33fb2', bytes.fromhex('ffe3f7a6')),    # CALL read_fx_param
+         0x019129BA: ('hook_sndsenv019129ba', bytes.fromhex('08e341ad')),   # CALL ReadInterface senv -> scenes (display)
+         0x01960C1C: ('hook_sndeng01960c1c', bytes.fromhex('06e3fa3a')),   # CALL ReadInterface eng -> scenes (display)
+         0x01976FA0: ('hook_sndeng01976fa0', bytes.fromhex('05e33889')),   # CALL ReadInterface eng -> scenes (display)
+         0x0197FA56: ('hook_sndeng0197fa56', bytes.fromhex('05e3dd43')),   # CALL ReadInterface eng -> scenes (display)
+         0x01983D2A: ('hook_snddenv01983d2a', bytes.fromhex('05e35526')),   # CALL ReadInterface denv -> scenes (display)
+         0x019A4D50: ('hook_sndeng019a4d50', bytes.fromhex('04e3601a')),   # CALL ReadInterface eng -> scenes (display)
+         0x019B504A: ('hook_sndeng019b504a', bytes.fromhex('03e3e398')),   # CALL ReadInterface eng -> scenes (display)
+         0x01A0C0B8: ('hook_sndeng01a0c0b8', bytes.fromhex('00e3ace0')),   # CALL ReadInterface eng -> scenes (display)
+         0x01A0DA54: ('hook_sndsenv01a0da54', bytes.fromhex('00e3f4d4')),   # CALL ReadInterface senv -> scenes (display)
+         0x01A10C50: ('hook_sndeng01a10c50', bytes.fromhex('00e3e0ba')),   # CALL ReadInterface eng -> scenes (display)
+         0x01A34FE8: ('hook_sndeng01a34fe8', bytes.fromhex('ffe31499')),   # CALL ReadInterface eng -> scenes (display)
+         0x01A4A362: ('hook_sndeng01a4a362', bytes.fromhex('fee357ef')),   # CALL ReadInterface eng -> scenes (display)
+         0x01A4F8C6: ('hook_sndeng01a4f8c6', bytes.fromhex('fee3a5c4')),   # CALL ReadInterface eng -> scenes (display)
+         0x01A5263C: ('hook_sndeng01a5263c', bytes.fromhex('fee3eaad')),   # CALL ReadInterface eng -> scenes (display)
+         0x019975FA: ('hook_tdbexport', bytes.fromhex('00e33d0c')),     # disk mode mount: /tape.db onto the drive (tape/tapesvc.c, docs/96)
+         0x01A6FEA4: ('hook_msexec0', bytes.fromhex('ffe3e4f8')),   # disk mode: unsupported SCSI command -> CSW status 1 (tape/tapesvc.c ms_exec_fix, docs/96)
+         0x01A6FECA: ('hook_msexec1', bytes.fromhex('ffe3d1f8')),   # disk mode: unsupported SCSI command -> CSW status 1 (tape/tapesvc.c ms_exec_fix, docs/96)
+         0x01A70002: ('hook_msexec2', bytes.fromhex('ffe335f8')),   # disk mode: unsupported SCSI command -> CSW status 1 (tape/tapesvc.c ms_exec_fix, docs/96)
+         0x01A70036: ('hook_msexec3', bytes.fromhex('ffe31bf8')),   # disk mode: unsupported SCSI command -> CSW status 1 (tape/tapesvc.c ms_exec_fix, docs/96)
          0x0198A0F2: ('hook_eqread', bytes.fromhex('04e3c7fd')),         # EQ screen draw: CALL ReadInterface EQ bands -> scenes (display)
          0x019E5C0E: ('hook_mixread', bytes.fromhex('02e3651f')),        # MixerScreen::draw: CALL ReadInterface vol/pan -> scenes (display)
          0x019C2D3E: ('hook_keyev', bytes.fromhex('ffe39b9f')),          # KeyHandler: key event dispatch

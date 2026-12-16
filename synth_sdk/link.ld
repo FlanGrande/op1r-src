@@ -74,6 +74,25 @@ SECTIONS {
   .hook_rfp01a1cfd2 0x01A1CFD2 : { KEEP(*(.hook_rfp01a1cfd2)) }
   .hook_rfp01a33fb2 0x01A33FB2 : { KEEP(*(.hook_rfp01a33fb2)) }
   .hook_mixread 0x019E5C0E : { KEEP(*(.hook_mixread)) }
+  .hook_sndsenv019129ba 0x019129BA : { KEEP(*(.hook_sndsenv019129ba)) }
+  .hook_sndeng01960c1c 0x01960C1C : { KEEP(*(.hook_sndeng01960c1c)) }
+  .hook_sndeng01976fa0 0x01976FA0 : { KEEP(*(.hook_sndeng01976fa0)) }
+  .hook_sndeng0197fa56 0x0197FA56 : { KEEP(*(.hook_sndeng0197fa56)) }
+  .hook_snddenv01983d2a 0x01983D2A : { KEEP(*(.hook_snddenv01983d2a)) }
+  .hook_sndeng019a4d50 0x019A4D50 : { KEEP(*(.hook_sndeng019a4d50)) }
+  .hook_sndeng019b504a 0x019B504A : { KEEP(*(.hook_sndeng019b504a)) }
+  .hook_sndeng01a0c0b8 0x01A0C0B8 : { KEEP(*(.hook_sndeng01a0c0b8)) }
+  .hook_sndsenv01a0da54 0x01A0DA54 : { KEEP(*(.hook_sndsenv01a0da54)) }
+  .hook_sndeng01a10c50 0x01A10C50 : { KEEP(*(.hook_sndeng01a10c50)) }
+  .hook_sndeng01a34fe8 0x01A34FE8 : { KEEP(*(.hook_sndeng01a34fe8)) }
+  .hook_sndeng01a4a362 0x01A4A362 : { KEEP(*(.hook_sndeng01a4a362)) }
+  .hook_sndeng01a4f8c6 0x01A4F8C6 : { KEEP(*(.hook_sndeng01a4f8c6)) }
+  .hook_sndeng01a5263c 0x01A5263C : { KEEP(*(.hook_sndeng01a5263c)) }
+  .hook_tdbexport 0x019975FA : { KEEP(*(.hook_tdbexport)) }
+  .hook_msexec0 0x01A6FEA4 : { KEEP(*(.hook_msexec0)) }
+  .hook_msexec1 0x01A6FECA : { KEEP(*(.hook_msexec1)) }
+  .hook_msexec2 0x01A70002 : { KEEP(*(.hook_msexec2)) }
+  .hook_msexec3 0x01A70036 : { KEEP(*(.hook_msexec3)) }
   .hook_eqread 0x0198A0F2 : { KEEP(*(.hook_eqread)) }
   .hook_keyev 0x019C2D3E : { KEEP(*(.hook_keyev)) }
   .hook_midicc 0x01A85C8A : { KEEP(*(.hook_midicc)) }

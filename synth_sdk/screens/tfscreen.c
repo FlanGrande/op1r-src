@@ -72,6 +72,34 @@ static const uint8_t c_blue[4] = { 0x4D, 0x9E, 0xFF, 0xFF }, c_green[4] = { 0x00
 static void ln(void *r, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t w, const uint8_t *c) { if (x0 != x1 || y0 != y1) sf_line(r, x0, y0, x1, y1, w, c); }
 static void lnf(void *r, int32_t x0, int32_t y0, int32_t x1, int32_t y1, int32_t w, const uint8_t *c)   /* not snapped: moving lines */
 { if (x0 != x1 || y0 != y1) { op1_pt a = { x0, y0 }, b = { x1, y1 }; op1_raster_line(r, &a, &b, w, c); } }
+/* a solid box straight into the raster's pixels (as guiskip.c tc_box_fill: pixel centres inside, through the GUI matrix
+ * 0x01DE5E68): ~50x cheaper than a raster line (whose sweep costs ~30 us), no anti-aliased ends. x / y Q10 screen units. */
+volatile uint8_t sl_boxfill = 1;                                 /* 0: raster lines (A/B) */
+#ifndef OP1_HOST
+static int px_box(void *r, int32_t x0, int32_t y0, int32_t x1, int32_t y1, const uint8_t *c)
+{
+    const int32_t p0[2] = { x0, y0 }, p1[2] = { x1, y1 };
+    int32_t q0[2], q1[2];
+    ((void (*)(int32_t *, const void *, const int32_t *))0x01A231B0)(q0, (const void *)0x01DE5E68, p0);
+    ((void (*)(int32_t *, const void *, const int32_t *))0x01A231B0)(q1, (const void *)0x01DE5E68, p1);
+    const uint8_t *d = *(const uint8_t *const *)((const uint8_t *)r + 0x28);
+    if (!d) return 0;
+    uint16_t *const *rows = *(uint16_t *const *const *)(d + 4);
+    const int W = *(const int *)(d + 8), H = *(const int *)(d + 0xC);
+    const int32_t xa = q0[0] < q1[0] ? q0[0] : q1[0], xb = q0[0] < q1[0] ? q1[0] : q0[0];
+    const int32_t ya = q0[1] < q1[1] ? q0[1] : q1[1], yb = q0[1] < q1[1] ? q1[1] : q0[1];
+    int X0 = (xa - 512 + 1023) >> 10, X1 = (xb - 512) >> 10, Y0 = (ya - 512 + 1023) >> 10, Y1 = (yb - 512) >> 10;
+    if (X1 < X0) X0 = X1 = (int)(((xa + xb) >> 1) >> 10);           /* thinner than a pixel: the pixel under its centre */
+    if (Y1 < Y0) Y0 = Y1 = (int)(((ya + yb) >> 1) >> 10);
+    if (X0 < 0) X0 = 0; if (Y0 < 0) Y0 = 0; if (X1 >= W) X1 = W - 1; if (Y1 >= H) Y1 = H - 1;
+    const uint16_t v = (uint16_t)((c[0] >> 3) << 11 | (c[1] >> 2) << 5 | c[2] >> 3);
+    { extern void gs_hash_add(uint32_t); gs_hash_add((uint32_t)X0 | (uint32_t)Y0 << 10 | (uint32_t)Y1 << 20 | (uint32_t)v << 30); gs_hash_add(v); }
+    for (int y = Y0; y <= Y1; y++) { uint16_t *row = rows[y]; for (int x = X0; x <= X1; x++) row[x] = v; }
+    return 1;
+}
+#else
+static int px_box(void *r, int32_t x0, int32_t y0, int32_t x1, int32_t y1, const uint8_t *c) { (void)r; (void)x0; (void)y0; (void)x1; (void)y1; (void)c; return 0; }
+#endif
 static char *put(char *q, const char *s) { while (*s) *q++ = *s++; *q = 0; return q; }
 static char *put_u(char *q, uint32_t v, int w) { char b[10]; int n = 0; do b[n++] = (char)('0' + v % 10); while ((v /= 10) || n < w); while (n) *q++ = b[--n]; *q = 0; return q; }
 static void fmt_speed(char *q, int32_t sp)                       /* "1/2x", "1.37x" */
@@ -630,6 +658,8 @@ static void sl_draw(void *r)
         return;
     }
     /* the 12 slots: 4 rows (a tape track each) x 3 */
+    static uint8_t sl_wnext;                                     /* the slot whose waveform is rescanned this frame */
+    sl_wnext = (uint8_t)((sl_wnext + 1) % SL_N);
     for (int k = 0; k < SL_N; k++) {
         volatile tm_slm *p = &tm_sl[k];
         const int32_t x = OP1_Q10(10 + (k % 3) * 98), bx = x + OP1_Q10(22), w = OP1_Q10(68), y = OP1_Q10(54 + (k / 3) * 22);
@@ -637,23 +667,33 @@ static void sl_draw(void *r)
         const int waits = p->pend == 2 || p->pstop || sl_want == (int8_t)k || (rk && tm_sl_recwait);   /* waiting for the bar */
         const int lit = waits ? (now() >> 26) & 1 : p->play && !rk;   /* white: playing; blinking: waiting (~3 Hz) */
         put_u(b, (uint32_t)k + 1, 1); txt(r, (lit ? S_NW : S_NG) + k, b);
-        ln(r, bx, y, bx + w, y, 0x400, c_dim);
+        if (!sl_boxfill || !px_box(r, bx, y - 300, bx + w, y + 300, c_dim)) ln(r, bx, y, bx + w, y, 0x400, c_dim);
         const int32_t l = rk ? tm_sl_recpos : p->len;
         if (l > 0) {                                             /* the waveform over the slot's length (every 2 px) */
             const uint8_t *col = rk ? c_red : chc[p->ch & 3];
-            const int32_t nb = ((l - 1) >> SL_PKS) + 1, npx = 34;
-            for (int j = 0; j < npx; j++) {
-                const int32_t b0 = j * nb / npx, b1 = (j + 1) * nb / npx;
-                int a = 0; for (int32_t b = b0; b <= b1 && b < nb; b++) if (tm_sl_peak[k][b] > a) a = tm_sl_peak[k][b];
-                int32_t lg = 0;                                  /* log2 (a) Q8: ~6 dB per px, so quiet takes show too */
-                if (a) { int e = 0; while ((a >> e) > 1) e++; lg = e * 256 + ((a << 8 >> e) - 256); }
-                const int32_t x = bx + OP1_Q10(1) + j * OP1_Q10(2), hh = OP1_Q10(1) + lg * OP1_Q10(7) / (8 * 256);   /* +-8 px at full */
-                ln(r, x, y - hh, x, y + hh, 0x500, col);
+            enum { NPX = 34 };
+            static int32_t wh[SL_N][NPX], wl[SL_N];              /* column half-heights, cached: the peaks only grow while a
+                                                                  * slot plays, so one slot is rescanned a frame (all 12 in
+                                                                  * 12 frames), the recording one every frame, a new length at once */
+            if (rk || wl[k] != l || sl_wnext == k) {
+                const int32_t nb = ((l - 1) >> SL_PKS) + 1;
+                for (int j = 0; j < NPX; j++) {
+                    const int32_t b0 = j * nb / NPX, b1 = (j + 1) * nb / NPX;
+                    int a = 0; for (int32_t b = b0; b <= b1 && b < nb; b++) if (tm_sl_peak[k][b] > a) a = tm_sl_peak[k][b];
+                    int32_t lg = 0;                              /* log2 (a) Q8: ~6 dB per px, so quiet takes show too */
+                    if (a) { int e = 0; while ((a >> e) > 1) e++; lg = e * 256 + ((a << 8 >> e) - 256); }
+                    wh[k][j] = OP1_Q10(1) + lg * OP1_Q10(7) / (8 * 256);   /* +-8 px at full */
+                }
+                wl[k] = l;
+            }
+            for (int j = 0; j < NPX; j++) {
+                const int32_t x = bx + OP1_Q10(1) + j * OP1_Q10(2), hh = wh[k][j];
+                if (!sl_boxfill || !px_box(r, x - 300, y - hh, x + 300, y + hh, col)) ln(r, x, y - hh, x, y + hh, 0x500, col);
             }
         }
         if (p->play && !rk && p->len > 0) {
             const int32_t px = bx + (int32_t)((int64_t)w * p->pos / p->len);   /* over its length, as the waveform */
-            ln(r, px, y - OP1_Q10(6), px, y + OP1_Q10(6), 0x600, c_white);
+            if (!sl_boxfill || !px_box(r, px - 300, y - OP1_Q10(6), px + 300, y + OP1_Q10(6), c_white)) ln(r, px, y - OP1_Q10(6), px, y + OP1_Q10(6), 0x600, c_white);
         }
         if (on) {                                                /* the selected slot: brackets */
             const int32_t a = bx - OP1_Q10(3), z = bx + w + OP1_Q10(3);

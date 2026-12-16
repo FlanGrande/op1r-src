@@ -632,6 +632,7 @@ int16_t ql_page2_live(int fx, int pos, int k, int16_t stored)
 {
 #ifndef OP1_HOST
     { extern int scn_show(int, int32_t *); int32_t v; if (pos == 2 && k >= 0 && k < 3 && scn_show(16 + k, &v)) return (int16_t)v; }   /* scenes */
+    { extern int scn_snd_page2(int, int, int32_t *); int32_t v; if (fx && pos >= 0 && pos < 2 && k >= 0 && k < 3 && scn_snd_page2(pos, 5 + k, &v)) return (int16_t)v; }
 #endif
     if (k < 0 || k > 2 || (fx && (pos < 0 || pos > 2))) return stored;
     int g = fx ? 1 + pos : 0;                                     /* 3: master FX (master LFO) */

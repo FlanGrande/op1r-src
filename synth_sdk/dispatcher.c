@@ -238,7 +238,8 @@ static void fx_sanitize(void)
 void *read_fx_param_safe(int slot, int pos)
 {
     fx_sanitize();
-    void *v = ((void *(*)(int, int))0x01A28DA0)(slot, pos);
+    extern void *scn_fxlfo_read(int lfo, int slot, int pos, void *(*f)(int, int));   /* scenes: M1 / M2 held in synth / drum mode */
+    void *v = scn_fxlfo_read(0, slot, pos, (void *(*)(int, int))0x01A28DA0);
     extern volatile uint8_t gs_drawing; extern void scn_fx_vec(void *);
     extern volatile uint8_t scn_mfx_swap;
     if ((pos == 2 || pos == 3) && (gs_drawing || scn_mfx_swap)) scn_fx_vec(v);   /* (plugin FX screens update outside gs_drawing: the swap window) */   /* (the master FX screen reads it with position 3) */                   /* M1 / M2 held in the mixer: the scene's values, shown only */
@@ -485,7 +486,8 @@ void *read_lfo_param_safe(int slot, int pos)
 {
     if ((pos == 0 || pos == 1) && ((const int *)(pos ? 0xFF8013A4 : 0xFF801384))[slot & 7] == 4   /* midi class */
         && ql_is_quad(lfo_words(pos, slot))) return &ql_fake;
-    return READ_LFO_PARAM(slot, pos);
+    extern void *scn_fxlfo_read(int lfo, int slot, int pos, void *(*f)(int, int));
+    return scn_fxlfo_read(1, slot, pos, (void *(*)(int, int))0x01A293BC);
 }
 
 /* patch loading's LFO word range check (hook_lforange): lfo_range_ok in lfo/quadlfo.c */
@@ -559,7 +561,8 @@ static void fxscr_update(void *self, int dt)      /* vt+0x1c */
 /* CALL @0x019B9EF8 inside iter screen update: synth knob vector -> FX knob vector for our object */
 void *iter_read_hook(int slot)
 {
-    return fxscr_active ? read_fx_param_safe(slot, SCREEN_POS) : SYNTH_READ(slot);
+    extern void *scn_eng_read(int slot);                          /* (+ scenes: M1 / M2 held) */
+    return fxscr_active ? read_fx_param_safe(slot, SCREEN_POS) : scn_eng_read(slot);
 }
 
 /* ---- per-engine synth screens: swapped into the iter screen slot 0x14 ---- */

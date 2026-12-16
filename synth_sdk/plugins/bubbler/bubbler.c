@@ -1,4 +1,4 @@
-/* BUBBLER: ESC_CODE's "Bubbler" (Delay Trio 1.5.0, github.com/VolkerJunginger/OP-1), a port of Tom Erbe / SoundHack's
+/* BUBBLER: ESC_CODE's "Bubbler" (Delay Trio 1.1.0 / Bubbler 1.6.6: the faster cubic grain path; op1r keeps its own layout below, github.com/VolkerJunginger/OP-1), a port of Tom Erbe / SoundHack's
  * +bubbler~, as an op1r FX: a granular delay, up to eight overlapping grains read from the delay line with their own
  * timing, length, pitch and direction, through a filtered, saturated feedback loop.
  * The DSP is bubbler_dsp.c / bubbler_params.c (ESC_CODE's, GPL-3.0-or-later; SoundHack's BSD terms in
@@ -36,7 +36,7 @@ static const int16_t *params(int pos, const int16_t *p)
     int16_t *q = cache[pos].par, same = q[7] != 0;
     for (int i = 0; i < 9; i++) same &= cache[pos].in[i] == in[i];
     if (!same) {                                              /* (divisions: only when a value changed) */
-        struct bb_params v = { .scatter = in[3], .tone = (in[2] * 127 + 16383) >> 15, .pitch = 0, .reverse = in[6],
+        struct bb_params v = { .scatter = in[3], .tone = (in[2] * 127 + 16383) >> 15, .reverse = in[6],
                                .density = (in[0] * 100 + 16383) / 32767, .size_var = in[5],
                                .pitch_var = (in[7] * 100 + 16383) / 32767, .jitter = in[4], .size = in[1],
                                .resonance = (in[8] * 63 + 16383) >> 15 };

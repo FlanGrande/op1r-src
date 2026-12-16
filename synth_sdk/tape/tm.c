@@ -12,7 +12,7 @@
 #include <stdint.h>
 #include "slots.h"
 
-#define TM_SLOTS   48                                         /* 3 MB, heap 0; ELSE-MARIE needs 12 x 3 (first, current, next) */
+#define TM_SLOTS   60                                         /* 3.75 MB, heap 0; ELSE-MARIE: 12 x 4 (first, current, next two) + wrap chunks */
 #define TM_CHUNKS  0x1E5                                         /* chunks per track (R246) */
 #define CHUNK      0x8000                                        /* samples */
 
@@ -67,7 +67,7 @@ volatile int16_t tm_g[8] __attribute__((aligned(4))) = { 32767, 32767, 32767, 32
 #define GAIN_L(t)  (tm_g[t])
 #define GAIN_R(t)  (tm_g[4 + (t)])
 
-typedef struct { int16_t *data; volatile int16_t t, chunk; volatile uint8_t state; volatile uint8_t gen; volatile uint8_t refresh; uint32_t used; } tm_slot;
+typedef struct { int16_t *data; volatile int16_t t, chunk; volatile uint8_t state; volatile uint8_t gen; volatile uint8_t refresh; volatile uint8_t prio; uint32_t used; } tm_slot;
 static tm_slot slot[TM_SLOTS];                                   /* state 0 free, 1 wanted, 2 loaded; refresh: loaded, reread
                                                                   * wanted (keeps playing the old data meanwhile: no gap) */
 static int16_t *spare;                                           /* tm_service reads + masks here, then swaps it with the slot's
@@ -100,6 +100,7 @@ volatile uint8_t tm_sel;                                         /* the active t
 static int32_t scrub_v;                                          /* current scrub speed, Q16 (ramps to +-8x) */
 int tm_scrubbing(void) { return scrub_v != 0; }
 volatile uint32_t tm_miss, tm_loads;
+volatile uint32_t tm_lat[4];                                      /* [2] / [3]: chunk read time, sum / max (cycles / 1024); [0] / [1]: wanted chunks seen by the loader, sum / max per call */
 
 /* buffers written per sample in the audio path: in heap 0 once tm_alloc ran (our .bss page is write-back without
  * DIRTY in R246's DCPLBs, docs/19: stores there may trap; device: 12 slots cost fr 38 %) */
@@ -628,6 +629,16 @@ static const uint32_t sl_semi_q16[49] = {                       /* 2^(n / 12), n
 volatile uint8_t tm_sl_full;                                     /* the recording reached 2:00 (the GUI stops it) */
 volatile int32_t tm_sl_queue = -1;                               /* a chunk to queue in R246's cache (record start) */
 static inline int32_t sl_base(int s) { return (s % 3) * SL_MAX; }
+/* a playing slot's next two chunks in its direction (inside the slot): 1.5 s ahead of the loader (docs/85) */
+static void __attribute__((noinline)) sl_ahead(int t, int32_t cn, int dir, int32_t base, int32_t len)
+{
+    const int32_t lo = base >> 15, hi = (base + len - 1) >> 15;
+    for (int k = 1; k <= 2; k++) {
+        const int32_t c = cn + dir * k;
+        if (c < lo || c > hi) break;
+        tm_chunk(t, c, 1);
+    }
+}
 SLP(volatile uint32_t tm_prof[12];)                               /* PROFILE (docs/86): start, pre, loop, post, mix, out, rec, blocks */
 static void tm_slots_block(int32_t *accL, int32_t *accR)
 {
@@ -750,8 +761,7 @@ static void tm_slots_block(int32_t *accL, int32_t *accR)
                     if (q->stage == 3 && g == 0) q->play = 0;
                     if (((s ^ blk) & 3) == 0) {                  /* ahead: the next chunk in the direction it plays */
                         const int32_t cn = (base + pos) >> 15;
-                        if (dir > 0 && cn < ((base + len - 1) >> 15)) tm_chunk(t, cn + 1, 1);
-                        if (dir < 0 && cn > (base >> 15)) tm_chunk(t, cn - 1, 1);
+                        sl_ahead(t, cn, dir, base, len);
                     }
                     continue;
                 }
@@ -791,9 +801,7 @@ static void tm_slots_block(int32_t *accL, int32_t *accR)
                     if (q->stage == 3 && g == 0) q->play = 0;
                     const int32_t off = (base + pos) & (CHUNK - 1), cn = (base + pos) >> 15;
                     if (((s ^ blk) & 3) == 0) {                  /* ahead, near the chunk's end in the direction it plays */
-                        if (dir > 0 && cn < ((base + len - 1) >> 15)) tm_chunk(t, cn + 1, 1);   /* (early: NAND is slow, and slots
-                                                                  * cross chunks together) */
-                        if (dir < 0 && cn > (base >> 15)) tm_chunk(t, cn - 1, 1);
+                        sl_ahead(t, cn, dir, base, len);         /* (early: NAND is slow, and slots cross chunks together) */
                         (void)off;
                     }
                     SLP({ const uint32_t e = sl_cyc(); pa += pt1 - pt; pb += pt2 - pt1; pc += e - pt2; })
@@ -898,6 +906,8 @@ static void tm_slots_block(int32_t *accL, int32_t *accR)
         }
         const int32_t c = (base + pos) >> 15, last = (base + len - 1) >> 15;
         if (c < last) tm_chunk(t, c + 1, 1);                     /* the chunks either side (reverse, ping-pong) */
+        if (dir > 0 && c + 1 < last) tm_chunk(t, c + 2, 1);       /* and the one after next in its direction */
+        if (dir < 0 && c - 1 > (base >> 15)) tm_chunk(t, c - 2, 1);
         if (c > (base >> 15) && (dir < 0 || mode == 2 || stretch)) tm_chunk(t, c - 1, 1);   /* behind: only when it can go there */
     }
     SLP({ const uint32_t c = sl_cyc(); tm_prof[1] += c - pf; pf = c; } tm_prof[8] += pa; tm_prof[9] += pb; tm_prof[10] += pc;)
@@ -1234,7 +1244,14 @@ void tm_mask_cache(int c, uint8_t *data)                         /* safewrite.c:
     if (tm_on) for (int t = 0; t < 4; t++) tm_mask_clips(t, c, (int16_t *)(data + t * 0x10000));
 }
 #endif
-int tm_service(void)                                             /* main loop (tape_service): one chunk per call */
+#ifdef OP1_HOST
+static inline uint32_t tm_ldcyc(void) { return 0; }
+#else
+static inline uint32_t tm_ldcyc(void) { uint32_t c; __asm__ volatile ("%0 = CYCLES;" : "=d"(c)); return c; }
+#endif
+static int tm_pick(void);
+static void tm_load_one(int k);
+int tm_service(void)                                             /* main loop (tape_service): up to 3 chunks per call */
 {
 #ifndef OP1_HOST
     {
@@ -1255,9 +1272,47 @@ int tm_service(void)                                             /* main loop (t
 #endif
     if (!tm_on) return 0;
     if (!tm_alloc()) return 0;
-    for (int k = 0; k < 2 * TM_SLOTS; k++) {                     /* wanted (silent) chunks first, then the rereads */
+    { uint32_t w = 0; for (int i = 0; i < TM_SLOTS; i++) w += slot[i].state == 1; tm_lat[0] += w; if (w > tm_lat[1]) tm_lat[1] = w; }
+    const uint32_t c0 = tm_ldcyc();
+    int done = 0;
+    for (int n = 0; n < 3; n++) {                                /* up to 3 chunks a call while some are wanted (~10 ms each),
+                                                                  * within ~25 ms: the main loop keeps its pace */
+        if (n && tm_ldcyc() - c0 > 10000000u) break;
+        const int k = tm_pick();
+        if (k < 0) break;
+        if (k >= TM_SLOTS && n) break;                           /* rereads: one a call, as before */
+        tm_load_one(k);
+        done = 1;
+    }
+    return done;
+}
+/* the next chunk to load: wanted first, the most urgent one (ELSE-MARIE: nearest to a playing slot's position in its
+ * direction; 0 = the chunk it plays now), then the rereads; -1 none */
+static int tm_pick(void)
+{
+    int best = -1, bd = 1 << 30;
+    for (int i = 0; i < TM_SLOTS; i++) {
+        if (slot[i].state != 1) continue;
+        int d = 1 << 20;
+        if (tm_on == 2) {
+            const int t = slot[i].t, c = slot[i].chunk;
+            for (int s = t * 3; s < t * 3 + 3 && s < SL_N; s++) {
+                const volatile tm_slm *q = &tm_sl[s];
+                if (!q->play || q->len <= 0) continue;
+                const int32_t cur = (sl_base(s) + q->pos) >> 15, dd = (q->pdir ? q->pdir : 1) < 0 ? cur - c : c - cur;
+                if (dd >= 0 && dd < d) d = dd;
+            }
+        } else d = i;                                            /* STEFAN: as before (slot order) */
+        if (d < bd) { bd = d; best = i; }
+    }
+    if (best >= 0) return best;
+    for (int i = 0; i < TM_SLOTS; i++) if (slot[i].state == 2 && slot[i].refresh) return TM_SLOTS + i;
+    return -1;
+}
+static void tm_load_one(int k)
+{
+    {
         tm_slot *s = &slot[k % TM_SLOTS];
-        if (k < TM_SLOTS ? s->state != 1 : !(s->state == 2 && s->refresh)) continue;
         const uint8_t gen = s->gen; const int t = s->t, c = s->chunk;
         int16_t *const d = spare;
         tm_rd = (int8_t)(k % TM_SLOTS);
@@ -1269,8 +1324,10 @@ int tm_service(void)                                             /* main loop (t
             const int16_t *src = (const int16_t *)(*(uint8_t *const *)(e + 0x10) + t * 0x10000);
             for (int k = 0; k < CHUNK; k++) d[k] = src[k];
         } else {
+            uint32_t r0, r1; __asm__ volatile ("%0 = CYCLES;" : "=d"(r0));
             Y_LSEEK(TAPE_FD, TRACK_BASE[t] + c * 0x10000, 0);
             Y_READ(TAPE_FD, d, 0x10000);
+            __asm__ volatile ("%0 = CYCLES;" : "=d"(r1)); tm_lat[2] += (r1 - r0) >> 10; if ((r1 - r0) >> 10 > tm_lat[3]) tm_lat[3] = (r1 - r0) >> 10;
         }
 #endif
 #ifndef OP1_HOST
@@ -1282,7 +1339,5 @@ int tm_service(void)                                             /* main loop (t
         tm_rd = -1;
         tm_irq_on(m);
         tm_loads++;
-        return 1;
     }
-    return 0;
 }

@@ -179,6 +179,44 @@ _opz_hostmode_other:
 	call _read_fx_param_safe;
 	.section .hook_mixread,"ax"
 	call _mx_read_hook;
+	.section .hook_sndsenv019129ba,"ax"
+	call _scn_senv_read;
+	.section .hook_sndeng01960c1c,"ax"
+	call _scn_eng_read;
+	.section .hook_sndeng01976fa0,"ax"
+	call _scn_eng_read;
+	.section .hook_sndeng0197fa56,"ax"
+	call _scn_eng_read;
+	.section .hook_snddenv01983d2a,"ax"
+	call _scn_denv_read;
+	.section .hook_sndeng019a4d50,"ax"
+	call _scn_eng_read;
+	.section .hook_sndeng019b504a,"ax"
+	call _scn_eng_read;
+	.section .hook_sndeng01a0c0b8,"ax"
+	call _scn_eng_read;
+	.section .hook_sndsenv01a0da54,"ax"
+	call _scn_senv_read;
+	.section .hook_sndeng01a10c50,"ax"
+	call _scn_eng_read;
+	.section .hook_sndeng01a34fe8,"ax"
+	call _scn_eng_read;
+	.section .hook_sndeng01a4a362,"ax"
+	call _scn_eng_read;
+	.section .hook_sndeng01a4f8c6,"ax"
+	call _scn_eng_read;
+	.section .hook_sndeng01a5263c,"ax"
+	call _scn_eng_read;
+	.section .hook_tdbexport,"ax"
+	call _tdb_export;
+	.section .hook_msexec0,"ax"
+	call _ms_exec_fix;
+	.section .hook_msexec1,"ax"
+	call _ms_exec_fix;
+	.section .hook_msexec2,"ax"
+	call _ms_exec_fix;
+	.section .hook_msexec3,"ax"
+	call _ms_exec_fix;
 	.section .hook_eqread,"ax"
 	call _eq_read_hook;
 

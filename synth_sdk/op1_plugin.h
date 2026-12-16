@@ -580,7 +580,8 @@ static inline int32_t op1_f01_to_q15(uint32_t f)          /* IEEE float in [0,1]
 #ifndef OP1_HOST
 static inline void op1_synth_knobs_live(int slot, int16_t out[4])
 {
-    const uint32_t *const *vec = (const uint32_t *const *)((void *(*)(int))0x01A28210)(slot);
+    extern void *scn_eng_read(int slot);                      /* ReadInterface 0x01A28210 (+ scenes: M1 / M2 held) */
+    const uint32_t *const *vec = (const uint32_t *const *)scn_eng_read(slot);
     const uint32_t *b = vec[1], *e = vec[2];
     for (int i = 0; i < 4; i++)
         out[i] = (b && b + i < e) ? (int16_t)op1_f01_to_q15(b[i]) : op1_synth_knobs(slot)[i];

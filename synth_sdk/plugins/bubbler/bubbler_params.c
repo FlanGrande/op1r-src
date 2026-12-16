@@ -12,7 +12,6 @@ void bb_decode(const short p[8],struct bb_params *v)
     unsigned a=(unsigned short)p[4],b=(unsigned short)p[5],c=(unsigned short)p[6];
     v->scatter=(int)(a&255u)*32767/255;
     v->tone=(int)((a>>8)&127u);
-    v->pitch=0;
     v->reverse=(int)(b&255u)*32767/255;
     v->pitch_var=clamp((int)((b>>8)&127u),0,100);
     v->density=(clamp(p[2],0,32767)*100+16383)/32767;

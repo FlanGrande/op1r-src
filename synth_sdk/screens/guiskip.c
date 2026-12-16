@@ -657,3 +657,5 @@ void gs_frame(void *raster)                    /* CALL Raster::clear in Screen::
     else { gs_stat.renders++; tgt_buf = slot_of(cur_buf) >= 0 ? cur_buf : 0; render_start(raster); }
 }
 #endif
+
+void gs_hash_add(uint32_t v) { FNV(fh, v); }                  /* pixels drawn outside the rasterizer (tfscreen.c px_box): the frame hash sees them */

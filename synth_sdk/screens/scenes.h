@@ -3,7 +3,8 @@
 #define SCENES_H
 #include <stdint.h>
 #define SCN_N 16
-#define SCN_V 22                                  /* 4 vol, 4 pan, 4 aux send, 7 master FX words, 3 EQ bands */
+#define SCN_V 59                                  /* 4 vol, 4 pan, 4 aux send, 7 master FX words, 3 EQ bands, 37 sound */
+#define SCN_SND 22                                /* first sound value (scenes.c snd[]) */
 extern uint8_t scn[SCN_N][SCN_V], scn_a, scn_b, scn_open, scn_held;
 extern int16_t scn_f;
 void scn_hold(int which, int pressed);
@@ -16,7 +17,8 @@ void scn_fader(int delta, int fine);            /* fine (Shift): 0.5 % steps, el
 void scn_pick(int which, int delta);
 void scn_clear(int which);
 void scn_cc(int v);                               /* MIDI CC 119: the crossfader 0..127, popup shown or not */
-void scn_clip(int s, int op);                     /* scene s: 0 copy, 1 paste, 2 cut (copy + clear) */
+void scn_clip(int s, int op);
+void scn_select(int which, int s);                /* MIDI CC 85 / 86: scene A / B = s (0..15), the fader applied */                     /* scene s: 0 copy, 1 paste, 2 cut (copy + clear) */
 int  scn_locks(int s);
 void scn_load(void);
 void scn_flush(void);

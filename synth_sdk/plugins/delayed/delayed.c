@@ -1,19 +1,21 @@
-/* DELAYED: ESC_CODE's "Delayed" (Delay Trio 1.0.0, github.com/VolkerJunginger/OP-1), a port of Tom Erbe / SoundHack's
+/* DELAYED: ESC_CODE's "Delayed" (Delay Trio 1.1.0 / Delayed 1.1.5, github.com/VolkerJunginger/OP-1), a port of Tom Erbe / SoundHack's
  * +delay~, as an op1r FX: a delay up to 1 s with a resonant feedback filter, an LFO on the delay time and freeze.
  * The DSP is delay_dsp.c (ESC_CODE's, GPL-3.0-or-later; SoundHack's BSD terms in SoundHack-LICENSE.txt); this file is
  * the op1r glue and screen. The Opus layout:
- *   blue   TIME      1 ms .. 1 s                  Shift + blue   LFO RATE   (Shift word 0; screen "lfo rate")
+ *   blue   TIME      1 ms .. 1 s, turned up further: tempo sync 1/32 .. 2/1 (esc_sync.h, word 5)
+ *                                                Shift + blue   LFO RATE   (Shift word 0; screen "lfo rate")
  *   green  FEEDBACK  0 .. 200 %                   Shift + green  LFO DEPTH  (Shift word 1)
  *   white  FILTER    the feedback low-pass        Shift + white  LFO SHAPE  sine tri square up down rand (word 2)
  *          white press -> RESO (word 7, 0 .. 63)
  *   red    MIX       dry .. wet                   Shift + red    LFO PHASE  -180 .. +180 deg (word 3)
  *          red press -> FREEZE (latch, not saved, as in the original)
  * Second Shift layer (Shift + an encoder press): blue SMOOTH (the Opus setting "smooth LFO", here per sound: softens
- * the LFO's jumps for square, up, down and rand). Delay line: the position's FX scratch (176,416 of 176,460 bytes), state per
+ * the LFO's jumps for square, up, down and rand). Delay line: the position's FX scratch (131,008 of 176,460 bytes; Delay Trio 1.1.0 ring), state per
  * position (synth, drum, master: on the master the core feeds the mono sum).
  * Copyright (C) 2026 pcppcp (op1r glue and screen). GPL-3.0-or-later with the OP-1 firmware permission. */
 #include "op1_plugin.h"
 #include "delay_dsp.h"
+#include "esc_sync.h"
 
 static struct dl_state st[3];
 typedef char dl_fits[DL_SAMPLES * 2 <= OP1_FX_SCRATCH_BYTES ? 1 : -1];
@@ -38,9 +40,9 @@ static void dl_fx_render(int pos, int16_t *buf, const int16_t *p)
     int16_t par[8];
     params(pos, p, par);
     dl_set_smooth(op1_fx_shift_words(pos)[4] >= 16384);        /* (a global in delay_dsp.c: set before each position) */
-    dl_render(&st[pos], ring, buf, 0, 64, par, reso(p), op1_fx_page[pos][3] != 0);
+    dl_render_at(&st[pos], ring, buf, 0, 64, par, reso(p), op1_fx_page[pos][3] != 0, esc_sync_samples(esc_sync_step(p), dl_time(par[0])));
 }
-const op1_fx_t FX_delayed = { dl_fx_init, dl_fx_render, { OP1_PRESS_NONE, OP1_PRESS_NONE, OP1_PRESS_PAGE, OP1_PRESS_LATCH } };
+const op1_fx_t FX_delayed = { dl_fx_init, dl_fx_render, { OP1_PRESS_EXTEND(ESC_NSYNC), OP1_PRESS_NONE, OP1_PRESS_PAGE, OP1_PRESS_LATCH } };
 static void reg(void)                                        /* the Shift layer (from init and the screen's init) */
 {
     op1_fx_shift_ext(&FX_delayed, 0, 1, 14208);              /* LFO rate (the original's default) */
@@ -85,7 +87,8 @@ static void dl_screen_update(void *scr, int dt)
     } else {
         const int hz = dl_freq(par[2]);
         char ft[24], rt[24];
-        fw_snprintf(t[0], 24, "%i ms", (dl_time(par[0]) * 10 + 220) / 441);
+        const int sy = esc_sync_step(wd);
+        if (sy) fw_snprintf(t[0], 24, "%s", esc_sync_name[sy - 1]); else fw_snprintf(t[0], 24, "%i ms", (dl_time(par[0]) * 10 + 220) / 441);
         fw_snprintf(t[1], 24, "%i%%", esc_c(par[1]) * 200 / 32767);
         fw_snprintf(t[3], 24, "%i%%", esc_c(par[3]) * 100 / 32767);
         if (hz >= 1000) fw_snprintf(ft, 24, "%i.%i khz", hz / 1000, hz % 1000 / 100); else fw_snprintf(ft, 24, "%i hz", hz);

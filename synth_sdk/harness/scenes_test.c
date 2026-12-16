@@ -10,6 +10,7 @@ int scn_range(int i, int32_t *mn, int32_t *mx) { if (i >= 12 && i < 19 && !fx_on
 int32_t scn_read(int i) { return val[i]; }
 void scn_write(int i, int32_t v) { val[i] = v; }
 void scn_wrote(void) { wrote++; }
+void scn_write_begin(void) {}
 
 int main(void)
 {
@@ -59,6 +60,8 @@ int main(void)
     scn[1][0] = 255; scn_cc(0); assert(val[0] == 1000 && scn_f == 0);
     scn_cc(127); assert(val[0] == 32767 && scn_f == 1000);
     scn_cc(0); assert(val[0] == 1000);
+    /* CC 85 / 86: pick scenes, clamped */
+    scn_a = 0; scn_b = 1; scn_select(0, 5); scn_select(1, 99); assert(scn_a == 5 && scn_b == 15);
     printf("scenes: ok\n");
     return 0;
 }

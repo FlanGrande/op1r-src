@@ -6,7 +6,7 @@
  */
 #include "delay_dsp.h"
 #include "tables.h"
-/* Tight six-second history plus interpolation guard, without power-of-two
+/* Bounded history with interpolation guard, without power-of-two
  * rounding. Inputs to wrap are strictly inside (-SAMPLES,2*SAMPLES). */
 static volatile int smooth_enabled;
 void dl_set_smooth(int enabled){smooth_enabled=enabled!=0;}
@@ -210,8 +210,12 @@ static void modulated(struct dl_state *s,short *ring,short *left,short *right,in
 }
 void dl_render(struct dl_state *s,short *ring,short *left,short *right,int n,const short par[8],int resonance,int freeze)
 {
+ dl_render_at(s,ring,left,right,n,par,resonance,freeze,dl_time(par[0]));
+}
+void dl_render_at(struct dl_state *s,short *ring,short *left,short *right,int n,const short par[8],int resonance,int freeze,int time_samples)
+{
  if(n!=64)return;
- int time=dl_time(par[0])*256;
+ int time=time_samples*256;
  int fb=clamp(par[1],0,32767)*2,mix=clamp(par[3],0,32767),depth=clamp(par[5],0,32767);
  unsigned inc=(unsigned)DL_RATE[clamp(par[4],0,32767)>>8];
  int shape=clamp(par[6],0,5),tone=clamp(par[2],0,32767)>>8;
@@ -230,8 +234,9 @@ void dl_render(struct dl_state *s,short *ring,short *left,short *right,int n,con
   settled(s,ring,left,right,(unsigned)(time>>8),fb,mix,inc);
   return;
  }
+ /* A clamped tap plus its interpolation guard fits in a full ring. */
  if(!freeze && tone==127 && depth && s->depth==depth && s->time_q8==time &&
-    s->feedback==fb && s->mix==mix && s->filled>=(unsigned)(2*(time>>8)+4)) {
+    s->feedback==fb && s->mix==mix && s->filled>=(unsigned)clamp(2*(time>>8)+4,0,DL_SAMPLES)) {
   modulated(s,ring,left,right,fb,mix,depth,inc,shape,phase_offset,smooth);
   return;
  }
@@ -253,16 +258,19 @@ void dl_render(struct dl_state *s,short *ring,short *left,short *right,int n,con
   int modulation=td+(depth-td)*(i+1)/64;
   unsigned old=s->phase;s->phase+=inc;
   if(s->phase<old){s->random_from=s->random_to;s->random_to=random_value(s);}
-  int lag=s->time_q8,gain=32768;
-  if(modulation) {
-   int lfo=smooth?smooth_wave(s,s->phase+phase_offset,inc*64u,shape,&gain):wave(s->phase+phase_offset,shape,s->random_from,s->random_to);
-   lag+=delay_product(s->time_q8,mul15(lfo,modulation));
-  }
-  lag=clamp(lag,4*256,(DL_SAMPLES-4u)*256);
   int wet;
-  if(freeze)wet=s->filled>=s->freeze_length?ring[wrap((int)s->write-(int)s->freeze_length)]:0;
-  else wet=read_tap(ring,s->write,(unsigned)lag,s->filled);
-  if(smooth && !freeze && gain<32768)wet=mul15(wet,gain);
+  if(freeze) {
+   wet=s->filled>=s->freeze_length?ring[wrap((int)s->write-(int)s->freeze_length)]:0;
+  } else {
+   int lag=s->time_q8,gain=32768;
+   if(modulation) {
+    int lfo=smooth?smooth_wave(s,s->phase+phase_offset,inc*64u,shape,&gain):wave(s->phase+phase_offset,shape,s->random_from,s->random_to);
+    lag+=delay_product(s->time_q8,mul15(lfo,modulation));
+   }
+   lag=clamp(lag,4*256,(DL_SAMPLES-4u)*256);
+   wet=read_tap(ring,s->write,(unsigned)lag,s->filled);
+   if(smooth && gain<32768)wet=mul15(wet,gain);
+  }
   int dry=left[i],dry_r=right?right[i]:dry;
   if(freeze)ring[s->write]=(short)wet;
   else {

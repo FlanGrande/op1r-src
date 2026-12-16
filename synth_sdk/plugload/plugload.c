@@ -154,6 +154,9 @@ static void fx_fast_alloc(void)                 /* boot thread: the first file t
         fx_fast_mem[p] = (uint8_t *)m;
     }
 }
+void *scn_eng_read(int slot);
+int op1_setting_get_str(const char *feature, const char *key, char *out, int size);   /* hvnsg8s/hl_glue.c */
+void op1_setting_set_str(const char *feature, const char *key, const char *value);
 static const struct { const char *name; void *addr; } exports[] = {
     { "op1_fx_shift_ext", (void *)op1_fx_shift_ext }, { "op1_fx_shift_words", (void *)op1_fx_shift_words }, { "op1_fx_shift_layer", (void *)op1_fx_shift_layer },   /* screens/fxshiftx.c */
     { "op1_fx_shift", (void *)op1_fx_shift }, { "op1_fx_push_bit", (void *)op1_fx_push_bit },   /* screens/fxshift.h (dispatcher.c) */
@@ -161,7 +164,7 @@ static const struct { const char *name; void *addr; } exports[] = {
     { "op1_fx_fast", (void *)op1_fx_fast }, { "op1_fx_big", (void *)op1_fx_big },
     { "op1_eng_page", (void *)op1_eng_page }, { "op1_input_tuner_active", (void *)op1_input_tuner_active },
     { "op1_input_gain_db", (void *)op1_input_gain_db }, { "op1_fx_page", (void *)op1_fx_page }, { "op1_fx_wrap", (void *)op1_fx_wrap },
-    { "read_fx_param_safe", (void *)read_fx_param_safe },
+    { "read_fx_param_safe", (void *)read_fx_param_safe }, { "scn_eng_read", (void *)scn_eng_read },   /* scenes.c */
     { "op1_sc_source", (void *)op1_sc_source },
     { "op1_page2_live", (void *)op1_page2_live }, { "op1_page1_live", (void *)op1_page1_live },
     { "op1_patch_wait", (void *)op1_patch_wait }, { "op1_patch_idle", (void *)op1_patch_idle },
@@ -177,6 +180,7 @@ static const struct { const char *name; void *addr; } exports[] = {
     { "op1_tape_stefan", (void *)op1_tape_stefan }, { "op1_tape_loop_get", (void *)op1_tape_loop_get },   /* tape/tapesvc.c */
     { "op1_tape_pos_set", (void *)op1_tape_pos_set }, { "op1_tape_transport", (void *)op1_tape_transport },
     { "op1_toast", (void *)op1_toast }, { "op1_big_alloc", (void *)op1_big_alloc },
+    { "op1_setting_get_str", (void *)op1_setting_get_str }, { "op1_setting_set_str", (void *)op1_setting_set_str },   /* hvnsg8s/hl_glue.c (Chop And Punch 0.26+) */
     { "op1_tool_add", (void *)op1_tool_add }, { "op1_harmony_context", (void *)op1_harmony_context },   /* screens/overlay.c, scale/sc_core.c */
     { "sq_store_load", (void *)sq_store_load }, { "sq_store_dirty", (void *)sq_store_dirty },
     { "op1_db_last_err", (void *)&op1_db_last_err }, { "eu_fw_note_on", (void *)eu_fw_note_on },

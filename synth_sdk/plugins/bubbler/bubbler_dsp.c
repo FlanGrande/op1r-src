@@ -102,11 +102,26 @@ static void __attribute__((noinline)) add_cubic(const short * restrict ring,
     int * restrict out, unsigned pos, int step, unsigned env, int env_step, int n)
 {
     const short *table=env_table;
-    for(int j=0;j<n;++j) {
-        env=(unsigned)((int)env+env_step);
-        short sample=(short)cubic(ring,pos);
-        out[j]+=(sample*table[env>>16])>>15;
-        pos+=(unsigned)step;
+    /* The scheduler supplies a normalized start. Over a 64-sample span
+     * the largest supported pitch step cannot traverse the entire ring. */
+    unsigned end=pos+(unsigned)step*(unsigned)(n-1);
+    if(end<=BB_PHASE_MASK) {
+        const short *coefficients=cubic_table;
+        for(int j=0;j<n;++j) {
+            env=(unsigned)((int)env+env_step);
+            const short *p=ring+(pos>>12);
+            const short *c=coefficients+((pos&4095u)>>3)*4u;
+            short sample=(short)((p[-1]*c[0]+p[0]*c[1]+p[1]*c[2]+p[2]*c[3])>>14);
+            out[j]+=(sample*table[env>>16])>>15;
+            pos+=(unsigned)step;
+        }
+    } else {
+        for(int j=0;j<n;++j) {
+            env=(unsigned)((int)env+env_step);
+            short sample=(short)cubic(ring,pos);
+            out[j]+=(sample*table[env>>16])>>15;
+            pos+=(unsigned)step;
+        }
     }
 }
 /* At exactly half speed the phase alternates integer/half-integer.

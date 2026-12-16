@@ -1,18 +1,20 @@
 /* Scenes (docs/95): 16 global scenes of mixer + master FX locks, Octatrack-style.
  * Values (SCN_V): 0..3 track volume, 4..7 pan, 8..11 aux send, 12..18 master FX words 0..3, 5..7 (word 4 is the FX's
- * selector), 19..21 master EQ bands 0xFF8017CC. A lock is 1..255 over the value's current range (0 = not locked); master FX knobs therefore use the range
+ * selector), 19..21 master EQ bands 0xFF8017CC, 22..58 the sound (snd[]: synth engine 4 + page 2 3, envelope 4, FX 4 +
+ * page 2 3, LFO 4; drum envelope, FX + page 2, LFO), the active synth sound / drum kit, through midi/mx.c. A lock is 1..255 over the value's current range (0 = not locked); master FX knobs therefore use the range
  * of whatever master FX is on (its range table for words 0..3, 0..32767 for a plugin's page-2 words 5..7).
  * Locking (mixer mode, KeyHandler thread): hold M1 (scene A) or M2 (scene B) and turn knobs as usual; on release every
  * value that moved is locked into that scene and the mixer goes back to what it was at the press.
  * Morph (the popup, Shift + M1 on the tape screen; blue = the fader): a value locked in both scenes goes A -> B, locked
  * in one between its value at the popup's opening and the lock; unlocked values are left alone. The fader writes the
  * live words, as turning the knobs would, so the mix stays where it is left (and is saved as the mixer saves).
- * Stored per scene as 44 hex digits (older 38-digit entries: no EQ locks) in op1rsettings ("scn00" .. "scn15"); "scnab" = A | B << 4, "scnf" the fader. */
+ * Stored per scene as 118 hex digits (older shorter entries: the missing values unlocked) in op1rsettings ("scn00" .. "scn15"); "scnab" = A | B << 4, "scnf" the fader. */
 #include "../op1_synth.h"
 #include "scenes.h"
 
 uint8_t scn[SCN_N][SCN_V];
-uint8_t scn_a = 0, scn_b = 1, scn_open, scn_held = 0xFF;   /* held: 0 / 1 = M1 / M2 down in mixer mode, 0xFF none */
+uint8_t scn_a = 0, scn_b = 1, scn_open, scn_held = 0xFF;
+volatile uint8_t scn_assign = 0xFF;                        /* 0 / 1: assigning scene A / B (COM + M1 / M2), 0xFF off */   /* held: 0 / 1 = M1 / M2 down in mixer mode, 0xFF none */
 int16_t scn_f;                                          /* fader 0..1000 */
 static int32_t base[SCN_V];
 static uint8_t dirty_scene[SCN_N], dirty_sel;
@@ -54,9 +56,11 @@ int scn_norm_live(int i)                                  /* the live value as 1
 }
 
 /* ---- morph ---- */
+void scn_write_begin(void);
 void scn_apply(void)
 {
     int32_t mn, mx;
+    scn_write_begin();
     for (int i = 0; i < SCN_V; i++) {
         const int a = scn[scn_a][i], b = scn[scn_b][i];
         if ((!a && !b) || !scn_range(i, &mn, &mx)) continue;
@@ -77,6 +81,15 @@ void scn_cc(int v)                                        /* without the popup: 
 {
     if (!base_ok) { for (int i = 0; i < SCN_V; i++) base[i] = scn_read(i); base_ok = 1; }
     scn_f = (int16_t)((v & 127) * 1000 / 127);
+    dirty_sel = 1;
+    scn_apply();
+}
+void scn_select(int which, int s)
+{
+    uint8_t *t = which ? &scn_b : &scn_a;
+    s = s < 0 ? 0 : s > SCN_N - 1 ? SCN_N - 1 : s;
+    if (*t == s) return;
+    *t = (uint8_t)s;
     dirty_sel = 1;
     scn_apply();
 }
@@ -166,6 +179,16 @@ extern int mx_fx_plugin(int n);
 #define PAN(t)        ((volatile int16_t *)0xFF801930 + (t))
 #define MFX           ((volatile int16_t *)0xFF8016C4)
 #define EQ(k)         ((volatile int16_t *)0xFF8017CC + (k))    /* master EQ bands, range MIX_RANGE(8 + k) (0xFF8018FC) */
+#include "../midi/mx.h"
+static const uint8_t snd[SCN_V - SCN_SND][2] = {               /* value 22 + j: midi/mx.c group, knob */
+    { MX_SE, 0 }, { MX_SE, 1 }, { MX_SE, 2 }, { MX_SE, 3 }, { MX_SE, 4 }, { MX_SE, 5 }, { MX_SE, 6 },
+    { MX_SV, 0 }, { MX_SV, 1 }, { MX_SV, 2 }, { MX_SV, 3 },
+    { MX_SF, 0 }, { MX_SF, 1 }, { MX_SF, 2 }, { MX_SF, 3 }, { MX_SF, 4 }, { MX_SF, 5 }, { MX_SF, 6 },
+    { MX_SL, 0 }, { MX_SL, 1 }, { MX_SL, 2 }, { MX_SL, 3 },
+    { MX_DV, 0 }, { MX_DV, 1 }, { MX_DV, 2 }, { MX_DV, 3 },
+    { MX_DF, 0 }, { MX_DF, 1 }, { MX_DF, 2 }, { MX_DF, 3 }, { MX_DF, 4 }, { MX_DF, 5 }, { MX_DF, 6 },
+    { MX_DL, 0 }, { MX_DL, 1 }, { MX_DL, 2 }, { MX_DL, 3 } };
+static int snd_id(int i) { return mx_id(snd[i - SCN_SND][0], snd[i - SCN_SND][1]); }
 #define MFX_ON        (*(volatile uint8_t *)0x01AAAC40)
 #define MFX_TYPE      (*(volatile int *)0xFF801090)
 static const uint8_t fxw[7] = { 0, 1, 2, 3, 5, 6, 7 };
@@ -173,6 +196,7 @@ int scn_range(int i, int32_t *mn, int32_t *mx)
 {
     if (i < 8) { const volatile int16_t *r = MIX_RANGE(i); *mn = r[0]; *mx = r[1]; return r[1] > r[0]; }
     if (i < 12) { *mn = 0; *mx = 100; return 1; }
+    if (i >= SCN_SND) return mx_snd_range(snd_id(i), mn, mx);
     if (i >= 19) { const volatile int16_t *r = MIX_RANGE(i - 11); *mn = r[0]; *mx = r[1]; return r[1] > r[0]; }
     if (!MFX_ON) return 0;
     const int k = i - 12;
@@ -187,6 +211,7 @@ int32_t scn_read(int i)
     if (i < 4) return *VOL(i);
     if (i < 8) return *PAN(i - 4);
     if (i < 12) return fr_send[i - 8];
+    if (i >= SCN_SND) return mx_snd_get(snd_id(i));
     if (i >= 19) return *EQ(i - 19);
     return MFX[fxw[i - 12]];
 }
@@ -195,9 +220,11 @@ void scn_write(int i, int32_t v)
     if (i < 4) *VOL(i) = (int16_t)v;
     else if (i < 8) *PAN(i - 4) = (int16_t)v;
     else if (i < 12) fr_send[i - 8] = (uint8_t)v;
+    else if (i >= SCN_SND) mx_snd_set(snd_id(i), v);
     else if (i >= 19) *EQ(i - 19) = (int16_t)v;
     else MFX[fxw[i - 12]] = (int16_t)v;
 }
+void scn_write_begin(void) { op1_patch_wait(); }          /* the sound setters write the patch JSON (docs/66) */
 void scn_wrote(void)
 {
     ((void (*)(void *))0x0193EF3C)((void *)0x01AAD610);    /* the master controller saves volumes, pans, master FX */
@@ -224,6 +251,27 @@ static char num2[2][3];
 volatile uint32_t scn_cyc[4];                              /* measure: fill, text, fader + bars, total (cycles) */
 static inline uint32_t cyc(void) { uint32_t c; __asm__ volatile ("%0 = CYCLES;" : "=d"(c)); return c; }
 static int msg_draw(void *r);
+static uint8_t scn_pg;                                     /* popup page: 0 mixer, 1 sound (blue push) */
+static int32_t group(void *r, int32_t gx, int slot, const char *name, int nlen, int i0, int n, int gy0, int gy1, int gap)
+{                                                          /* one group: its label under bars i0 .. i0 + n - 1 */
+    int32_t mn, mx;
+    st_text(r, slot, gx, gy1 + 10, c_grey, name);
+    for (int j = 0; j < n; j++) {
+        const int i = i0 + j, a = scn[scn_a][i], b = scn[scn_b][i];
+        const int32_t xx = gx + Q(3 + 8 * j);
+        ln(r, xx, Q(gy0), xx, Q(gy1), Q(1), c_dim);
+        if ((!a && !b) || !scn_range(i, &mn, &mx)) continue;
+        int32_t lv = scn_read(i); lv = lv < mn ? mn : lv > mx ? mx : lv;
+        const int32_t cur = Q(gy1) - (int32_t)((int64_t)Q(gy1 - gy0) * (lv - mn) / (mx - mn));
+        const int32_t ya = a ? Q(gy1) - Q(gy1 - gy0) * (a - 1) / 254 : cur, yb = b ? Q(gy1) - Q(gy1 - gy0) * (b - 1) / 254 : cur;
+        if (ya != yb) ln(r, xx, ya, xx, yb, Q(2.5), c_grey);                       /* the range the fader covers */
+        if (a) ln(r, xx - Q(3.5), ya, xx + Q(3.5), ya, Q(1.5), c_green);           /* scene A's value */
+        if (b) ln(r, xx - Q(3.5), yb, xx + Q(3.5), yb, Q(1.5), c_white);           /* scene B's value */
+        ln(r, xx - Q(2), cur, xx + Q(2), cur, Q(2.5), c_blue);                    /* now */
+    }
+    const int bw = 3 + 8 * n, tw = 12 * nlen;                                     /* label ~12 px a letter */
+    return gx + Q((bw > tw ? bw : tw) + gap);
+}
 static int scn_draw(void *r)
 {
     const uint32_t c0 = cyc();
@@ -241,29 +289,32 @@ static int scn_draw(void *r)
     const int32_t x = Q(FX0) + (int32_t)((int64_t)Q(FX1 - FX0) * scn_f / 1000);
     if (x > Q(FX0)) ln(r, Q(FX0), Q(FY), x, Q(FY), Q(3), c_blue);
     ln(r, x, Q(FY - 8), x, Q(FY + 8), Q(3), c_blue);
-    int32_t gx = Q(X0 + 14), mn, mx;                                                          /* what moves */
-    static const uint8_t grp[5][2] = { { 0, 4 }, { 4, 4 }, { 8, 4 }, { 19, 3 }, { 12, 7 } };
-    static const char *const gname[5] = { "vol", "pan", "send", "eq", "fx" };
-    static const uint8_t slot[5] = { 5, 6, 7, 0, 8 };
-    static const uint8_t glen[5] = { 3, 3, 4, 2, 2 };
-    for (int g = 0; g < 5; g++) {
-        if (g == 2 && fr_src != 2) continue;                                      /* aux off: no sends */
-        st_text(r, ST_SCENES + slot[g], gx, GY1 + 10, c_grey, gname[g]);
-        for (int j = 0; j < grp[g][1]; j++) {
-            const int i = grp[g][0] + j, a = scn[scn_a][i], b = scn[scn_b][i];
-            const int32_t xx = gx + Q(3 + 8 * j);
-            ln(r, xx, Q(GY0), xx, Q(GY1), Q(1), c_dim);
-            if ((!a && !b) || !scn_range(i, &mn, &mx)) continue;
-            int32_t lv = scn_read(i); lv = lv < mn ? mn : lv > mx ? mx : lv;
-            const int32_t cur = Q(GY1) - (int32_t)((int64_t)Q(GY1 - GY0) * (lv - mn) / (mx - mn));
-            const int32_t ya = a ? Q(GY1) - Q(GY1 - GY0) * (a - 1) / 254 : cur, yb = b ? Q(GY1) - Q(GY1 - GY0) * (b - 1) / 254 : cur;
-            if (ya != yb) ln(r, xx, ya, xx, yb, Q(2.5), c_grey);                   /* the range the fader covers */
-            if (a) ln(r, xx - Q(3.5), ya, xx + Q(3.5), ya, Q(1.5), c_green);       /* scene A's value */
-            if (b) ln(r, xx - Q(3.5), yb, xx + Q(3.5), yb, Q(1.5), c_white);       /* scene B's value */
-            ln(r, xx - Q(2), cur, xx + Q(2), cur, Q(2.5), c_blue);                /* now */
+    if (!scn_pg) {                                                                /* page 1: the mixer */
+        static const uint8_t grp[5][2] = { { 0, 4 }, { 4, 4 }, { 8, 4 }, { 19, 3 }, { 12, 7 } };
+        static const char *const gname[5] = { "vol", "pan", "send", "eq", "fx" };
+        static const uint8_t slot[5] = { 5, 6, 7, 0, 8 }, glen[5] = { 3, 3, 4, 2, 2 };
+        int32_t gx = Q(X0 + 14);
+        for (int g = 0; g < 5; g++) {
+            if (g == 2 && fr_src != 2) continue;                                  /* aux off: no sends */
+            gx = group(r, gx, ST_SCENES + slot[g], gname[g], glen[g], grp[g][0], grp[g][1], GY0, GY1, 16);
         }
-        const int bw = 3 + 8 * grp[g][1], tw = 12 * glen[g];   /* label ~12 px a letter */
-        gx += Q((bw > tw ? bw : tw) + 16);
+    } else {                                                                      /* page 2: the sound */
+        static const uint8_t sg[4][2] = { { 22, 7 }, { 29, 4 }, { 33, 7 }, { 40, 4 } }, dg[3][2] = { { 44, 4 }, { 48, 7 }, { 55, 4 } };
+        static const char *const nm[4] = { "eng", "env", "fx", "lfo" };
+        static const uint8_t ln_[4] = { 3, 3, 2, 3 };
+        int32_t gx = Q(X0 + 14);                                                  /* the instrument last used (synth / drum) */
+        if (*(volatile int *)0x01DE4C40 != 1) {                                   /* (own slots: a text object is not drawn at two places a frame) */
+            for (int g = 0; g < 4; g++) gx = group(r, gx, ST_SCNHOLD + g, nm[g], ln_[g], sg[g][0], sg[g][1], GY0, GY1, 8);
+            st_text(r, ST_SCNHOLD + 7, Q(X1 - 62), GY1 + 10, c_lilac, "synth");
+        } else {
+            for (int g = 0; g < 3; g++) gx = group(r, gx, ST_SCNHOLD + 4 + g, nm[g + 1], ln_[g + 1], dg[g][0], dg[g][1], GY0, GY1, 8);
+            st_text(r, ST_SCNHOLD + 8, Q(X1 - 62), GY1 + 10, c_lilac, "drum");
+        }
+    }
+    for (int p = 0; p < 2; p++) {                                                 /* page dots */
+        const int32_t cx = Q(X1 - 14 + 8 * p), cy = Q(146);
+        const uint8_t *c = p == scn_pg ? c_white : c_dim;
+        ln(r, cx - Q(1.5), cy, cx + Q(1.5), cy, Q(3), c); ln(r, cx, cy - Q(1.5), cx, cy + Q(1.5), Q(3), c);
     }
     const uint32_t c3 = cyc();
     msg_draw(r);
@@ -331,14 +382,15 @@ void scn_mfx_swap_end(void)
 const int16_t *scn_mfx_audio(const int16_t *params) { return scn_mfx_swap && params == (const int16_t *)MFX ? scn_mfx_shadow : params; }
 
 /* tape: holding M1 / M2 jumps to that scene (its locked values), the release goes back */
-static int32_t jump_keep[SCN_V]; static uint32_t jump_mask; static uint8_t jump_on = 0xFF;
+static int32_t jump_keep[SCN_V]; static uint64_t jump_mask; static uint8_t jump_on = 0xFF;
 static void jump(int which, int on)
 {
     int32_t mn, mx;
+    scn_write_begin();
     if (on) {
         const int s = which ? scn_b : scn_a; jump_mask = 0;
         for (int i = 0; i < SCN_V; i++) if (scn[s][i] && scn_range(i, &mn, &mx)) {
-            jump_keep[i] = scn_read(i); jump_mask |= 1u << i; scn_write(i, denorm(scn[s][i], mn, mx));
+            jump_keep[i] = scn_read(i); jump_mask |= 1ull << i; scn_write(i, denorm(scn[s][i], mn, mx));
         }
         jump_on = (uint8_t)which;
     } else if (jump_on == which) {
@@ -396,22 +448,103 @@ static const op1_tool_t scn_tool = { 0, 0, scn_draw };
 static void say(const char *m)
 {
     msg = m; msg_t = cyc();
-    if (!scn_open) op1_overlay(&msg_tool);
+    if (!scn_open && scn_assign > 1) op1_overlay(&msg_tool);   /* (the assignment box draws it too) */
 }
 
+/* scene assignment (docs/95): COM + M1 / M2 latches it for scene A / B (COM alone acts on its release, as a tap);
+ * while on, encoder turns edit that scene's values of the shown page (mixer T1 / T2 EQ / T3 FX, synth / drum T1..T4)
+ * and the pages show the scene's values; lift / drop / scissors copy / paste / cut it; Shift and the encoder presses
+ * (page 2) keep it; any other key ends it and acts as usual. A small box in the middle shows A / B. */
+extern volatile uint8_t op1_eng_page[4];
+#define SSLOT_NOW (*(volatile int *)0xFF8016D4 & 7)
+#define DSLOT_NOW (*(volatile int *)0xFF8016D8 & 7)
+#define KEY_STOCK ((void (*)(int, int))0x019B6C74)         /* the stock key dispatch (dispatcher.c KEY_DISPATCH) */
+static uint8_t com_st;                                     /* COM: 1 held back, 2 passed to the stock */
+static int asg_draw(void *r);
+static const op1_tool_t asg_tool = { 0, 0, asg_draw };
+static void asg_end(void) { scn_assign = 0xFF; scn_held = 0xFF; }
+/* while M1 / M2 is held in synth / drum mode the pages show the held scene's values: the stock reads (ReadInterface:
+ * engine 0x01A28210, synth envelope 0x01A2843C, drum envelope 0x01A289D4, every CALL hooked; FX / LFO through
+ * read_fx_param_safe / read_lfo_param_safe, dispatcher.c) run with the locked words put in and taken out again,
+ * interrupts off meanwhile so the audio never sees them; plugin page-2 values through op1_page2_live (quadlfo.c) */
+static int snd_showing(void) { return scn_assign <= 1 && (CUR_MODE_ID == 0 || CUR_MODE_ID == 1); }
+void *scn_snd_call(int i0, int n, void *(*f)(int, int), int a, int b)
+{
+    if (!snd_showing()) return f(a, b);
+    struct { volatile int16_t *p; int16_t v; } sv[8]; int c = 0;
+    const int s = scn_held ? scn_b : scn_a;
+    uint32_t m; __asm__ volatile ("cli %0;" : "=d"(m));
+    for (int i = i0; i < i0 + n && c < 8; i++) {
+        int32_t mn, mx; const int u = scn[s][i];
+        if (!u) continue;
+        const int id = snd_id(i);
+        int16_t *p = mx_snd_word(id);
+        if (!p || !mx_snd_range(id, &mn, &mx)) continue;
+        sv[c].p = p; sv[c].v = *p; *p = (int16_t)denorm(u, mn, mx); c++;
+    }
+    void *r = f(a, b);
+    while (c--) *sv[c].p = sv[c].v;
+    __asm__ volatile ("sti %0;" : : "d"(m));
+    return r;
+}
+static void *eng_fn(int slot, int b) { (void)b; return ((void *(*)(int))0x01A28210)(slot); }
+static void *senv_fn(int slot, int b) { (void)b; return ((void *(*)(int))0x01A2843C)(slot); }
+static void *denv_fn(int slot, int b) { (void)b; return ((void *(*)(int))0x01A289D4)(slot); }
+void *scn_eng_read(int slot) { return slot == SSLOT_NOW && CUR_MODE_ID == 0 ? scn_snd_call(22, 7, eng_fn, slot, 0) : eng_fn(slot, 0); }
+void *scn_senv_read(int slot) { return slot == SSLOT_NOW && CUR_MODE_ID == 0 ? scn_snd_call(29, 4, senv_fn, slot, 0) : senv_fn(slot, 0); }
+void *scn_denv_read(int slot) { return slot == DSLOT_NOW && CUR_MODE_ID == 1 ? scn_snd_call(44, 4, denv_fn, slot, 0) : denv_fn(slot, 0); }
+void *scn_fxlfo_read(int lfo, int slot, int pos, void *(*f)(int, int))    /* read_fx_param_safe / read_lfo_param_safe */
+{
+    if (pos != CUR_MODE_ID || pos > 1 || slot != (pos ? DSLOT_NOW : SSLOT_NOW)) return f(slot, pos);
+    return lfo ? scn_snd_call(pos ? 55 : 40, 4, f, slot, pos) : scn_snd_call(pos ? 48 : 33, 7, f, slot, pos);
+}
+int scn_snd_page2(int pos, int k, int32_t *v)              /* a plugin FX's page-2 word k (5..7) as shown, 1: locked */
+{
+    if (!snd_showing() || pos != CUR_MODE_ID || pos > 1 || k < 5 || k > 7) return 0;
+    const int i = (pos ? 52 : 37) + k - 5, u = scn[scn_held ? scn_b : scn_a][i];
+    int32_t mn, mx;
+    if (!u || !mx_snd_range(snd_id(i), &mn, &mx)) return 0;
+    *v = denorm(u, mn, mx); return 1;
+}
 /* key_event_hook (dispatcher.c), KeyHandler thread: 1 = swallowed (its release too) */
 static uint8_t swallow[0x40];
 int scn_key(int code, int pressed)
 {
     if (code < 0 || code >= 0x40) return 0;
-    if ((code == 0x13 || code == 0x14) && (CUR_MODE_ID == 3 || scn_held == code - 0x13)) {   /* mixer: hold M1 / M2 +
-                                                                 * turn = lock (its release ends it, wherever it happens) */
-        scn_hold(code - 0x13, pressed);
-        return 1;
+    if (code == 0x2C) {                                                       /* COM: held back for COM + M1 / M2 */
+        if (pressed) { com_st = 1; return 1; }
+        const int st = com_st; com_st = 0;
+        if (st == 1) { asg_end(); KEY_STOCK(0x2C, 1); KEY_STOCK(0x2C, 0); return 1; }   /* alone: a COM tap, now */
+        return st == 2 ? 0 : 1;                                               /* 2: the stock has its press */
     }
     if (!pressed && swallow[code]) { swallow[code] = 0; return 1; }
-    if (code >= 0x0A && code <= 0x0C && pressed) {                            /* M1 / M2 held + lift / drop / scissors */
-        const int h = scn_held <= 1 ? scn_held : jump_on <= 1 ? jump_on : -1;
+    if (com_st == 1 && pressed && (code == 0x13 || code == 0x14)) {           /* COM + M1 / M2: assign that scene */
+        com_st = 3;                                                           /* (COM's release: swallowed) */
+        if (scn_open) { scn_popup(0); extern volatile uint8_t ov_cover; ov_cover = 0; }
+        scn_assign = scn_held = (uint8_t)(code - 0x13);
+        op1_overlay(&asg_tool);
+        swallow[code] = 1; return 1;
+    }
+    if (com_st == 1 && pressed) { com_st = 2; KEY_STOCK(0x2C, 1); }           /* COM + another key: COM first, as stock */
+    if (scn_assign <= 1 && pressed && code != 0x26 && !(code >= 0x3B && code <= 0x3E)) {
+        if (code >= 0x0A && code <= 0x0C) {                                   /* lift / drop / scissors: copy / paste / cut */
+            static const char *const txt[3] = { "scene copied", "scene pasted", "scene cut" };
+            scn_clip(scn_assign ? scn_b : scn_a, code - 0x0A);
+            say(txt[code - 0x0A]);
+            swallow[code] = 1; return 1;
+        }
+        static const uint8_t kb[24] = { 39, 13, 40, 14, 41, 15, 42, 28, 32, 29, 22, 30, 31, 23, 48, 24, 49, 25, 50, 51, 26, 52, 27, 53 };
+        static const int8_t kscn[24] = { 0, -1, 1, -1, 2, -1, 3, 4, -1, 5, -1, 6, 7, -1, 8, -1, 9, -1, 10, 11, 14, 12, 15, 13 };
+        for (int k = 0; k < 24; k++) if (code == kb[k] && kscn[k] >= 0) {   /* keyboard F .. E: white keys scenes 1..14,
+                                                                 * the last two black ones 15 / 16 (the assigned side) */
+            scn_select(scn_assign, kscn[k]);
+            swallow[code] = 1; return 1;
+        }
+        asg_end();                                                            /* any other key: off only (no note, no page) */
+        swallow[code] = 1; return 1;
+    }
+    if (code >= 0x0A && code <= 0x0C && pressed) {                            /* tape: M1 / M2 held + lift / drop / scissors */
+        const int h = jump_on <= 1 ? jump_on : -1;
         if (h >= 0) {
             static const char *const txt[3] = { "scene copied", "scene pasted", "scene cut" };
             scn_clip(h ? scn_b : scn_a, code - 0x0A);
@@ -440,6 +573,7 @@ int scn_key(int code, int pressed)
     }
     if (scn_open && code >= 0x3B && code <= 0x3E) {                           /* encoder presses */
         if (pressed && SHIFT_HELD && (code == 0x3C || code == 0x3D)) scn_clear(code - 0x3C);   /* Shift + green / white */
+        if (pressed && !SHIFT_HELD && code == 0x3B) scn_pg ^= 1;                  /* blue: mixer / sound page */
         if (pressed) swallow[code] = 1;
         return 1;
     }
@@ -447,7 +581,16 @@ int scn_key(int code, int pressed)
 }
 int scn_knob(int knob, int delta)                                            /* knob_event_hook: 1 = consumed */
 {
-    if (scn_held <= 1 && CUR_MODE_ID == 3 && knob >= 0 && knob < 4) {          /* M1 / M2 held: edit the scene */
+    if (scn_assign <= 1 && (CUR_MODE_ID == 0 || CUR_MODE_ID == 1) && knob >= 0 && knob < 4) {   /* synth / drum pages */
+        const int drum = CUR_MODE_ID == 1, pg = drum ? *(volatile int *)0x01AAB9F4 : *(volatile int *)0x01B4EE88;
+        int i = -1;
+        if (!drum) i = pg == 0 ? (knob < 3 && op1_eng_page[knob] ? 26 + knob : 22 + knob) : pg == 1 ? 29 + knob
+                     : pg == 2 ? (knob < 3 && op1_fx_page[0][knob] ? 37 + knob : 33 + knob) : pg == 3 ? 40 + knob : -1;
+        else i = pg == 1 ? 44 + knob : pg == 2 ? (knob < 3 && op1_fx_page[1][knob] ? 52 + knob : 48 + knob) : pg == 3 ? 55 + knob : -1;
+        if (i >= 0 && !SHIFT_HELD) scn_edit(i, knob, delta);                  /* (drum engine: per pad, not in scenes) */
+        return 1;
+    }
+    if (scn_assign <= 1 && CUR_MODE_ID == 3 && knob >= 0 && knob < 4) {       /* mixer pages */
         const int pg = hold_page();
         if (pg == 0) scn_edit(!SHIFT_HELD ? knob : fr_src == 2 && !mx_pan[knob] ? 8 + knob : 4 + knob, knob, delta);
         else if (pg == 1) scn_edit(fx_index(knob), knob, delta);
@@ -463,9 +606,34 @@ int scn_knob(int knob, int delta)                                            /* 
  * first while the popup is open or M1 / M2 is held */
 int scn_key_early(int code, int pressed)
 {
-    if (code == 0x13 || code == 0x14) return scn_key(code, pressed);         /* M1 / M2 (ELSE-MARIE's screen took them) */
+    if (code == 0x13 || code == 0x14 || code == 0x2C || com_st || scn_assign <= 1) return scn_key(code, pressed);
     if (!((code >= 0x0A && code <= 0x0C) || code == 0x2D)) return 0;
-    if (!(scn_open || scn_held <= 1 || jump_on <= 1 || (!pressed && swallow[code]))) return 0;
+    if (!(scn_open || jump_on <= 1 || (!pressed && swallow[code]))) return 0;
     return scn_key(code, pressed);
+}
+void scn_service(void)                                     /* main loop: a page change (encoder press, page 2) drops the overlay */
+{
+    extern int op1_overlay_on(const op1_tool_t *t);
+    if (scn_assign <= 1 && !op1_overlay_on(&asg_tool)) op1_overlay(&asg_tool);
+}
+static int asg_draw(void *r)                               /* the assignment box (overlay, GUI thread) */
+{
+    if (scn_assign > 1) return 0;
+    static const uint8_t c_black[4] = { 0, 0, 0, 255 };
+    ln(r, Q(126), Q(78), Q(194), Q(78), Q(30), c_black);
+    ln(r, Q(126), Q(63), Q(194), Q(63), Q(1), c_frame); ln(r, Q(126), Q(93), Q(194), Q(93), Q(1), c_frame);
+    ln(r, Q(126), Q(63), Q(126), Q(93), Q(1), c_frame); ln(r, Q(194), Q(63), Q(194), Q(93), Q(1), c_frame);
+    const int n = (scn_assign ? scn_b : scn_a) + 1;
+    static char t[2][5] = { "a 01", "b 01" };                     /* (two buffers: the drawn text is cached by pointer) */
+    static uint32_t o[2][OP1_TEXT_SIZE / 4]; static uint8_t made[2]; static const char *shown[2];
+    static const int32_t id9[9] = { 1024, 0, 0, 0, 1024, 0, 0, 0, 1024 };
+    const int w = scn_assign & 1;
+    if (!made[w]) { op1_text_ctor(o[w], Q(160), 70, 16, w ? c_white : c_green); *(int32_t *)((uint8_t *)o[w] + 0x60) = 1; made[w] = 1; }   /* centred */
+    char *tt = t[w]; const int fl = tt[2] != (char)('0' + n / 10) || tt[3] != (char)('0' + n % 10);
+    tt[2] = (char)('0' + n / 10); tt[3] = (char)('0' + n % 10);
+    if (fl || shown[w] != tt) { op1_text_set(o[w], tt); shown[w] = tt; }
+    op1_text_draw(o[w], r, id9);
+    msg_draw(r);
+    return 1;
 }
 #endif

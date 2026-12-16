@@ -7,6 +7,8 @@
 #include "../plugins/delayed/delay_dsp.h"
 #include "../plugins/pitchdelay/pitch_dsp.h"
 #include "../plugins/bubbler/bubbler_dsp.h"
+#include "../op1_plugin.h"
+#include "../plugins/delayed/esc_sync.h"
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
 static short ring[BB_STORAGE > DL_SAMPLES ? BB_STORAGE : DL_SAMPLES];
@@ -21,6 +23,15 @@ int main(void)
       for (int b = 0; b < N / 64; b++) { short *x = out + b * 64; memset(x, 0, 128); if (!b) x[0] = 16000; dl_render(&s, ring, x, 0, 64, par, 0, 0); }
       int t = dl_time(21760), p = peak_after(out, N, 1);
       CHECK(abs(p - t) <= 2 && abs(out[p]) > 4000, "delayed: echo at %d (want %d), %d", p, t, out[p]); }
+    /* tempo sync (esc_sync.h): 1/8 at 120 BPM = 11025 samples; the echo lands there (dl_render_at); 0 = the ms time */
+    { host_beat()->len = 22050 << 14;
+      CHECK(esc_sync_samples(7, 999) == 11025 && esc_sync_samples(0, 999) == 999 && esc_sync_samples(19, 0) == 44100, "sync samples");
+      int16_t w[8] = { 0, 0, 0, 0, 0, 7, 0, 0 }; CHECK(esc_sync_step(w) == 7 && !strcmp(esc_sync_name[6], "1/8"), "sync step / name");
+      static struct dl_state s; dl_init(&s); memset(ring, 0, sizeof ring);
+      short par[8] = { 21760, 0, 32767, 32767, 14208, 0, 0, 16384 };
+      for (int b = 0; b < N / 64; b++) { short *x = out + b * 64; memset(x, 0, 128); if (!b) x[0] = 16000; dl_render_at(&s, ring, x, 0, 64, par, 0, 0, esc_sync_samples(7, 0)); }
+      int p = peak_after(out, N, 1);
+      CHECK(abs(p - 11025) <= 2 && abs(out[p]) > 4000, "delayed sync: echo at %d (want 11025)", p); }
     /* delayed at 200 % feedback, filter low, LFO on: stays bounded (softclip) */
     { static struct dl_state s; dl_init(&s); memset(ring, 0, sizeof ring);
       short par[8] = { 6000, 32767, 8000, 16384, 20000, 20000, 0, 16384 }; int mx = 0;

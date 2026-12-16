@@ -1,17 +1,18 @@
-/* PITCH DELAY: ESC_CODE's "Pitch Delay" (Delay Trio 1.0.0, github.com/VolkerJunginger/OP-1), a port of Tom Erbe /
+/* PITCH DELAY: ESC_CODE's "Pitch Delay" (Delay Trio 1.1.0 / Pitch Delay 1.1.4, github.com/VolkerJunginger/OP-1), a port of Tom Erbe /
  * SoundHack's +pitchdelay~, as an op1r FX: a delay up to 1 s whose repeats are pitch-shifted (two crossfaded heads).
  * The DSP is pitch_dsp.c (ESC_CODE's, GPL-3.0-or-later; SoundHack's BSD terms in SoundHack-LICENSE.txt); this file is
  * the op1r glue and screen.
- *   blue   TIME      1 ms .. 1 s
+ *   blue   TIME      1 ms .. 1 s, turned up further: tempo sync 1/32 .. 2/1 (esc_sync.h, word 5)
  *   green  FEEDBACK  0 .. 200 %
  *   white  PITCH     0 .. +12 semitones and just intervals (35 steps)   white press -> OCTAVE (word 7, -3 .. +3, steps)
  *   red    MIX       dry .. wet                                         Shift + red -> LOOP DEPTH (Shift word 3, 10 .. 100 %)
  * The Opus version edits octave and loop depth with white / red press modes; here octave is white's page 2 and loop
  * depth red's Shift value (op1r FX pages have no red page 2). Delay line: the
- * position's FX scratch (176,416 of 176,460 bytes), state per position (synth, drum, master: the mono sum).
+ * position's FX scratch (131,008 of 176,460 bytes; Delay Trio 1.1.0 ring), state per position (synth, drum, master: the mono sum).
  * Copyright (C) 2026 pcppcp (op1r glue and screen). GPL-3.0-or-later with the OP-1 firmware permission. */
 #include "op1_plugin.h"
 #include "pitch_dsp.h"
+#include "esc_sync.h"
 
 static struct pd_state st[3];
 typedef char pd_fits[PD_SAMPLES * 2 <= OP1_FX_SCRATCH_BYTES ? 1 : -1];
@@ -33,9 +34,9 @@ static void pd_fx_render(int pos, int16_t *buf, const int16_t *p)
     if (!ring) return;
     int16_t par[8];
     params(p, par);
-    pd_render(&st[pos], ring, buf, 0, par, octave(p), depth(pos));
+    pd_render_at(&st[pos], ring, buf, 0, par, octave(p), depth(pos), esc_sync_samples(esc_sync_step(p), pd_time(par[0])));
 }
-const op1_fx_t FX_pitchdelay = { pd_fx_init, pd_fx_render, { OP1_PRESS_NONE, OP1_PRESS_NONE, OP1_FX_PAGE_STEPS(7), OP1_PRESS_NONE } };
+const op1_fx_t FX_pitchdelay = { pd_fx_init, pd_fx_render, { OP1_PRESS_EXTEND(ESC_NSYNC), OP1_PRESS_NONE, OP1_FX_PAGE_STEPS(7), OP1_PRESS_NONE } };
 static void reg(void) { op1_fx_shift_ext(&FX_pitchdelay, 3, 1, 5461); }   /* loop depth 25 % (the original's default) */
 static void pd_fx_init(int pos) { reg(); pd_init(&st[pos % 3]); }      /* the ring is not cleared: "filled" gates every read */
 
@@ -60,7 +61,8 @@ static void pd_screen_update(void *scr, int dt)
     const short ap[4] = { par[0], par[1], par[2], par[3] };
     pd_art_draw(ap, cents);
     char tt[24], ft[24], pt[24], mt[24], ot[24], lt[24];
-    fw_snprintf(tt, 24, "%i ms", (pd_time(par[0]) * 10 + 220) / 441);
+    const int sy = esc_sync_step(wd);
+    if (sy) fw_snprintf(tt, 24, "%s", esc_sync_name[sy - 1]); else fw_snprintf(tt, 24, "%i ms", (pd_time(par[0]) * 10 + 220) / 441);
     fw_snprintf(ft, 24, "%i%%", pd_c(par[1]) * 200 / 32767);
     fw_snprintf(pt, 24, "%s", pd_pitch_label(pitch_index(wd)));
     fw_snprintf(mt, 24, "%i%%", pd_c(par[3]) * 100 / 32767);

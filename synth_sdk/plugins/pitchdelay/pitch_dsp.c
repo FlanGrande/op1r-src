@@ -5,7 +5,7 @@
  */
 #include "pitch_dsp.h"
 #include "tables.h"
-/* Tight six-second history plus interpolation guard, without power-of-two
+/* Bounded history with interpolation guard, without power-of-two
  * rounding. Inputs to wrap are strictly inside (-SAMPLES,2*SAMPLES). */
 static unsigned wrap(int i)
 {if(i<0)i+=(int)PD_SAMPLES;else if(i>=(int)PD_SAMPLES)i-=(int)PD_SAMPLES;return (unsigned)i;}
@@ -96,14 +96,19 @@ static void shifted(struct pd_state *s,short *ring,short *l,int width,int fb,int
 }
 void pd_render(struct pd_state *s,short *ring,short *l,short *r,const short p[8],int octave,int depth)
 {
- int target=pd_time(p[0])*4096,dt=clamp(depth,10,100)*16777216/100;
+ pd_render_at(s,ring,l,r,p,octave,depth,pd_time(p[0]));
+}
+void pd_render_at(struct pd_state *s,short *ring,short *l,short *r,const short p[8],int octave,int depth,int time_samples)
+{
+ int target=time_samples*4096,dt=clamp(depth,10,100)*16777216/100;
  int rate=pd_rate(pd_pitch_index(p[2]),octave),fb=clamp(p[1],0,32767)*2,mix=clamp(p[3],0,32767);
  if(!s->ready){s->time=s->time_target=target;s->depth=s->depth_target=dt;s->feedback=fb;s->mix=mix;s->ready=1;}
  if(target!=s->time_target){s->time_target=target;s->time_step=(target-s->time)/22050;s->time_left=22050;}
  if(dt!=s->depth_target){s->depth_target=dt;s->depth_step=(dt-s->depth)/44100;s->depth_left=44100;}
  int middle_time=s->time+(s->time_left>32?s->time_step*32:0);
  int middle_depth=s->depth+(s->depth_left>32?s->depth_step*32:0);
- int window=product(middle_time,middle_depth>>9);window=clamp(window,4096,PD_MAX_TIME_MS*441/10*4096);
+ int width_at_midpoint=product(middle_time,middle_depth>>9);
+ int window=clamp(width_at_midpoint,4096,PD_MAX_TIME_MS*441/10*4096);
  if(rate!=s->rate_cache || window!=s->window_cache) {
   int step=rate-1048576;
   s->increment=step?(unsigned)(((long long)step*8388608ll)/window):0;
@@ -114,9 +119,9 @@ void pd_render(struct pd_state *s,short *ring,short *l,short *r,const short p[8]
   neutral(s,ring,l,r,(unsigned)((s->time>>12)+2),fb,mix);return;
  }
  /* Constant while Time and Loop Depth are settled, including nonzero pitch. */
- int fixed_width=(!s->time_left && !s->depth_left)?product(s->time,s->depth>>9):-1;
+ int fixed_width=(!s->time_left && !s->depth_left)?width_at_midpoint:-1;
  if(!r && fixed_width>=0 && (s->increment || s->phase!=0x80000000u) && s->feedback==fb && s->mix==mix &&
-  s->filled>=(unsigned)(2*(s->time>>12)+6)) {
+  s->filled>=(unsigned)clamp(2*(s->time>>12)+6,0,PD_SAMPLES)) {
   shifted(s,ring,l,fixed_width,fb,mix);return;
  }
  unsigned write=s->write,filled=s->filled,phase=s->phase;

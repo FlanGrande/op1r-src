@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #ifndef ESC_DELAY_DSP_H
 #define ESC_DELAY_DSP_H
-#define DL_SAMPLES 88208u
+#define DL_SAMPLES 65504u
 
 struct dl_state {
  unsigned write,phase,seed,freeze_length,filled,filter_fraction;
@@ -10,10 +10,12 @@ struct dl_state {
  unsigned smooth_phase;
  int smooth_ready,smooth_shape,smooth_gain,smooth_from,smooth_to;
 };
+/* Keep the mono instance under 128 KiB, including the owner and alignment. */
 struct dl_buffer { const struct dl_state *owner; short ring[DL_SAMPLES]; };
 void dl_init(struct dl_state *s);
 void dl_set_smooth(int enabled);
 void dl_render(struct dl_state *s,short *ring,short *left,short *right,int n,const short par[8],int resonance,int freeze);
+void dl_render_at(struct dl_state *s,short *ring,short *left,short *right,int n,const short par[8],int resonance,int freeze,int time_samples);
 int dl_time(int p);
 int dl_freq(int p);
 int dl_rate_milli(int p);

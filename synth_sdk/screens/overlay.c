@@ -123,6 +123,7 @@ void op1_overlay(const op1_tool_t *t)
     ov_tool = t; ov_done = 0; ov_gen++;
     irq_on(m);
 }
+int op1_overlay_on(const op1_tool_t *t) { return ov_tool == t && !ov_done && ov_obj == page_obj(); }   /* t shown on this page */
 /* safe mode (safeboot.c): a note over every page, the whole session (no tool plugins are loaded to want the overlay) */
 static int safe_draw(void *r)
 {
@@ -139,6 +140,7 @@ void tool_service(void)                                         /* main loop: se
     for (int i = 0; i < op1_tool_count; i++) if (op1_tools[i]->service) op1_tools[i]->service();
 #ifndef OP1_HOST
     { extern void ext_engine_service(void); ext_engine_service(); }   /* extended synth engines (dispatcher.c, op1r 60) */
+    { extern void scn_service(void); scn_service(); }               /* scenes: the assignment box back on a new page object */
     { extern void kn_ext_service(void); kn_ext_service(); }
     { extern void te_fw_service(void); te_fw_service(); }   /* tape clip editor (tape/te_fw.c) */
 #endif

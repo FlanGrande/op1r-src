@@ -2,7 +2,7 @@
 #ifndef ESC_PITCH_DSP_H
 #define ESC_PITCH_DSP_H
 #define PD_MAX_TIME_MS 1000
-#define PD_SAMPLES 88208u
+#define PD_SAMPLES 65504u
 
 struct pd_state {
  unsigned write,filled,phase,increment;
@@ -10,9 +10,11 @@ struct pd_state {
  int depth,depth_target,depth_step,depth_left;
  int rate_cache,window_cache,feedback,mix,dc_in,dc_out;
 };
+/* Keep the mono instance under 128 KiB, including the owner and alignment. */
 struct pd_buffer {const struct pd_state *owner;short ring[PD_SAMPLES];};
 void pd_init(struct pd_state *s);
 void pd_render(struct pd_state *s,short *ring,short *l,short *r,const short p[8],int octave,int depth);
+void pd_render_at(struct pd_state *s,short *ring,short *l,short *r,const short p[8],int octave,int depth,int time_samples);
 /* Native encoder values use a full-sized parameter scale: 896 units/interval. */
 #define PD_PITCH_STEP 896
 #define PD_PITCH_MAX (34*PD_PITCH_STEP)

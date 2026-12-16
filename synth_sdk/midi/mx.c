@@ -5,6 +5,7 @@
  *   33-36 drum engine 1-4 of the target pad   37 target pad 0..23          48-51 / 52-54 drum FX 1-4 / page 2
  *   56-59 / 60-63 drum LFO 1-4 / Shift 4-7    78-81 drum envelope          70-73 / 74-76 master FX 1-4 / page 2
  *   102-105 track volume   106-109 pan   110-113 mute   114-117 aux FX send   118 tape input level   119 scenes crossfader
+ *   85 / 86 scene A / B (0..127 -> scenes 1..16, 8 values each)
  * Sound targets: the CC (any thread) stores the value and queues key code MX_KEY; the KeyHandler thread
  * (key_event_hook -> mx_apply) writes the word and calls the setter, as the controllers' on_knob do:
  *   synth (slot 0xFF8016D4, patch 0x01DDD7E8 + s*0x38): engine 0xFF8013C4 + s*16, range 0x01DE5890 + engine*0x40 +
@@ -26,7 +27,7 @@
 static const struct { uint8_t g, n, cc, cc2; } grp[MX_NG] = {   /* knobs 0-3 at cc.., 4.. at cc2.. (0: cc + k) */
     { MX_SE, 7, 12, 16 }, { MX_SV, 4, 20, 0 }, { MX_SL, 8, 24, 0 }, { MX_SF, 7, 40, 44 }, { MX_DE, 4, 33, 0 },
     { MX_DP, 1, 37, 0 }, { MX_DF, 7, 48, 52 }, { MX_DL, 8, 56, 0 }, { MX_DV, 4, 78, 0 }, { MX_MF, 7, 70, 74 },
-    { MX_VOL, 4, 102, 0 }, { MX_PAN, 4, 106, 0 }, { MX_MUTE, 4, 110, 0 }, { MX_AUX, 4, 114, 0 }, { MX_TAPE, 1, 118, 0 }, { MX_SCN, 1, 119, 0 } };
+    { MX_VOL, 4, 102, 0 }, { MX_PAN, 4, 106, 0 }, { MX_MUTE, 4, 110, 0 }, { MX_AUX, 4, 114, 0 }, { MX_TAPE, 1, 118, 0 }, { MX_SCN, 1, 119, 0 }, { MX_SCNAB, 2, 85, 0 } };
 
 int mx_group(int id, int *knob)
 {
@@ -177,6 +178,7 @@ static void apply(int id, int v)
     if (g == MX_DP) { dpad = (int8_t)(v % 24); return; }
     if (g == MX_AUX) { fr_set_send(k, v * 100 / 127); return; }
     if (g == MX_SCN) { scn_cc(v); return; }
+    if (g == MX_SCNAB) { scn_select(k, (v & 127) >> 3); return; }
     tgt_t t;
     if (!locate(id, &t)) return;
     if (t.page2) {
@@ -189,11 +191,34 @@ static void apply(int id, int v)
     if (t.save_master) ((void (*)(void *))0x0193EF3C)((void *)0x01AAD610);   /* master controller's saveable */
 }
 
+/* scenes (screens/scenes.c): a sound target's raw word, its range and a write through the stock setter (KeyHandler) */
+int mx_id(int g, int k) { int id = 0; for (int i = 0; i < g && i < MX_NG; i++) id += grp[i].n; return id + k; }
+int mx_snd_range(int id, int32_t *mn, int32_t *mx)
+{
+    tgt_t t;
+    if (!locate(id, &t)) return 0;
+    if (t.page2) { *mn = t.page2 == 2 ? 1 : 0; *mx = 32767; return 1; }
+    *mn = t.rg[0]; *mx = t.rg[1]; return t.rg[1] > t.rg[0];
+}
+int16_t *mx_snd_word(int id) { tgt_t t; return locate(id, &t) ? &t.w[t.k] : 0; }
+int32_t mx_snd_get(int id) { tgt_t t; return locate(id, &t) ? t.w[t.k] : 0; }
+void mx_snd_set(int id, int32_t v)
+{
+    tgt_t t;
+    if (!locate(id, &t)) return;
+    int16_t nv = (int16_t)v;
+    if (t.page2 == 1 && t.k == 7) { extern int16_t fx_keep_push_bits(const int16_t *w, int16_t old, int16_t v); nv = fx_keep_push_bits(t.w, t.w[7], nv); }
+    if (t.w[t.k] == nv) return;                               /* (the setter writes the patch JSON: only on a change) */
+    t.w[t.k] = nv;
+    if (t.set) t.set(t.patch, t.w);
+}
+
 int mx_read(int id)
 {
     int k, g = mx_group(id, &k);
     if (g < 0) return -1;
     if (g == MX_SCN) return scn_f * 127 / 1000;
+    if (g == MX_SCNAB) return (k ? scn_b : scn_a) * 8;
     if (g >= MX_VOL && g != MX_AUX) return mix_get(g, k);
     if (g == MX_AUX) return fr_send[k] * 127 / 100;
     if (g == MX_DP) return pad_now();
@@ -213,7 +238,7 @@ int mx_cc(int cc, int v)
     int id = mx_index(cc);
     if (id < 0) return 0;
     int k, g = mx_group(id, &k);
-    if (g >= MX_VOL && g != MX_AUX && g != MX_SCN) { mix_set(g, k, v & 127); return 1; }   /* live words: right here */
+    if (g >= MX_VOL && g != MX_AUX && g != MX_SCN && g != MX_SCNAB) { mix_set(g, k, v & 127); return 1; }   /* live words: right here */
     uint32_t m = irq_off();
     val[id] = (uint8_t)(v & 127); pend[id >> 5] |= 1u << (id & 31);
     int push = !queued;
