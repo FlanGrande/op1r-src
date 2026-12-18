@@ -258,7 +258,7 @@ static void shore(int heat)
     int water = mix(0x426cbb, 0xfb3d28, t);
     int foam = mix(0x73cbff, 0xffb338, t);
     /* Resting endpoints leave space for a two-pixel sway on each side.
-     * Half a sine-table step per millisecond = 16.384 s per cycle. */
+     * One sine-table step per millisecond = 8.192 s per cycle. */
     static const int16_t ripples[][4] = {
         {24,34, 272,286}, {34,46, 262,286}, {36,65, 254,288},
         {39,60, 264,282}, {41,66, 253,286}, {46,61, 260,288}, {48,65, 263,287}
@@ -267,7 +267,7 @@ static void shore(int heat)
         int y = 121 + i*5;
         int c = i % 3 ? water : foam;
         const int16_t *r = ripples[i];
-        int drift = op1_sin((clock_ms >> 1) + i*1857) >> 4;
+        int drift = op1_sin(clock_ms + i*1857) >> 4;
         fill_q(OP1_Q10(r[0])+drift, OP1_Q10(y), OP1_Q10(r[1]-r[0]), FINE, c);
         fill_q(OP1_Q10(r[2])-drift, OP1_Q10(y+2), OP1_Q10(r[3]-r[2]), FINE, c);
     }
@@ -309,7 +309,7 @@ static void creeper(int amount)
     /* One fractional unit for the entire 8x8 mask, including the face.
      * Never round the eyes independently of the head. */
     int u = travel(2,6,amount);
-    int cx = travel(76,91,amount), cy = travel(86,56,amount);
+    int cx = travel(80,91,amount), cy = travel(86,56,amount);
     int body = 8*u/3, neck = cy+4*u, feet = cy+12*u;
     int c = mix(0x40af78, GREEN, amount >> 7);
     fill_q(cx-4*u,cy-4*u,8*u,8*u,BLACK);
