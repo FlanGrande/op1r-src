@@ -32,6 +32,103 @@ static int approach(int old, int target)
     return old + (d < 0 ? -((-d + 7) >> 3) : (d + 7) >> 3);
 }
 
+/* Short passes over the existing output buffer keep each set of live
+ * coefficients small enough for Blackfin registers. The sum of the absolute
+ * oscillator gains is below 30,000, so the intermediate mix fits in int16_t. */
+static inline __attribute__((always_inline)) void carrier(Voice *v, int16_t *out,
+    const int16_t *sin, int root, int second, int third, int warp, int grit)
+{
+    uint32_t ph = v->phase;
+    for (int n = 0; n < OP1_BLOCK; ++n) {
+        ph += (uint32_t)OP1_PITCH_INC[n];
+        int p = ph >> 19;
+        int h2 = op1_sin_q(sin, p * 2);
+        int index = p;
+        if (warp) {
+            int stair = ((h2 + 2048) >> 12) * 4096;
+            if (grit) {
+                int coarse = ((h2 + 8192) >> 14) * 16384;
+                stair += op1_mul16(coarse - stair, grit);
+            }
+            index += op1_mul16(warp, stair);
+        }
+        out[n] = op1_mul16(root, op1_sin_q(sin, index))
+               + op1_mul16(second, h2) + op1_mul16(third, op1_sin_q(sin, p * 3));
+    }
+    v->phase = ph;
+}
+
+/* Select one of three fixed mixes per block. There is no octave above
+ * the pitch where the bar drops out. */
+static inline __attribute__((always_inline)) void partials(Voice *v, int16_t *out,
+    const int16_t *sin, int twin_gain, int bell, int octave, int modes)
+{
+    uint32_t twin = v->twin, bar = v->bar;
+    /* Even a muted oscillator tracks the exact per-sample glide. */
+    for (int n = 0; n < OP1_BLOCK; ++n) {
+        uint32_t step = OP1_PITCH_INC[n];
+        twin += step + (step >> 11);
+        bar += 4u * step + (step >> 4);
+        int y = out[n] + op1_mul16(twin_gain, op1_sin_q(sin, twin >> 19));
+        if (modes >= 1) y += op1_mul16(bell, op1_sin_q(sin, bar >> 19));
+        if (modes == 2) y += op1_mul16(octave, op1_sin_q(sin, bar >> 18));
+        out[n] = y;
+    }
+    v->twin = twin;
+    v->bar = bar;
+}
+
+static void envelope(Voice *v, int16_t *out, int gain, int delta, int cutoff)
+{
+    if (cutoff == 32768) {
+        for (int n = 0; n < OP1_BLOCK; ++n) {
+            gain += delta;
+            out[n] = op1_mul16(out[n], gain >> 7);
+        }
+        /* At unity both poles follow the last sample exactly, retaining
+         * their fractional residue for when red is turned back up. */
+        int last = out[OP1_BLOCK-1] * 32768;
+        v->pole1 = last + (v->pole1 & 32767);
+        v->pole2 = last + (v->pole2 & 32767);
+    } else {
+        int a = v->pole1, b = v->pole2;
+        for (int n = 0; n < OP1_BLOCK; ++n) {
+            gain += delta;
+            int y = op1_mul16(out[n], gain >> 7);
+            a += (y - (a >> 15)) * cutoff;
+            b += ((a >> 15) - (b >> 15)) * cutoff;
+            out[n] = b >> 15;
+        }
+        v->pole1 = a;
+        v->pole2 = b;
+    }
+}
+
+static void fuse(Voice *v, int16_t *out, int gain, int delta, int hiss)
+{
+    if (!hiss) {
+        /* 128 applications of x -> 1664525*x + 1013904223, modulo 2^32.
+         * Preserve the sequence (including the next spark) for green sweeps. */
+        _Static_assert(OP1_BLOCK == 128, "recompute the LCG jump for this block size");
+        v->rng = v->rng * 0x8969e201u + 0x7b1ed280u;
+        return;
+    }
+    uint32_t rng = v->rng;
+    int air = v->air, bass = v->bass;
+    for (int n = 0; n < OP1_BLOCK; ++n) {
+        rng = rng * 1664525u + 1013904223u;
+        int noise = (int)(rng >> 16) - 32768;
+        air += (noise - air) >> 1;
+        bass += (noise - bass) >> 3;
+        gain += delta;
+        int sample = out[n] + op1_mul16(op1_mul16(air - bass, hiss), gain >> 7);
+        out[n] = op1_sat16(sample);
+    }
+    v->rng = rng;
+    v->air = air;
+    v->bass = bass;
+}
+
 static void render(void *self, int16_t *out, const int16_t *params)
 {
     Voice *v = self;
@@ -110,53 +207,36 @@ static void render(void *self, int16_t *out, const int16_t *params)
     if (floor > 17000) floor = 17000;
     int cutoff = floor + op1_mul16(32768 - floor, op1_mul16(open, op1_mul16(open, open)));
 
-    uint32_t ph = v->phase, twin = v->twin, bar = v->bar, rng = v->rng;
-    int air = v->air, bass = v->bass, a = v->pole1, b = v->pole2;
-    int peak = 0;
-    for (int n = 0; n < OP1_BLOCK; n++) {
-        uint32_t step = OP1_PITCH_INC[n];
-        ph += step;
-        twin += step + (step >> 11);
-        bar += 4u * step + (step >> 4);
-        int p = ph >> 19;
-        int h2 = op1_sin_q(sin, p * 2);
-        /* Blue pushes the modulator from 17 steps toward five. */
-        int stair = ((h2 + 2048) >> 12) * 4096;
-        int coarse = ((h2 + 8192) >> 14) * 16384;
-        stair += op1_mul16(coarse - stair, grit);
-        int y = op1_mul16(root, op1_sin_q(sin, p + op1_mul16(warp, stair)))
-              + op1_mul16(twin_gain, op1_sin_q(sin, twin >> 19))
-              + op1_mul16(second, h2) + op1_mul16(third, op1_sin_q(sin, p * 3))
-              + op1_mul16(bell, op1_sin_q(sin, bar >> 19));
-        if (octave) y += op1_mul16(octave, op1_sin_q(sin, bar >> 18));
-        /* Blend in 4-bit amplitude steps before gain so quiet notes and
-         * the end of the chime keep their dynamics. */
-        int crushed = ((y + 2048) >> 12) * 4096;
-        y += op1_mul16(crushed - y, crush);
-        gain += delta;
-        y = op1_mul16(y, gain >> 7);
-        /* Keep fractional residue in both poles so even the darkest tail
-         * can settle to digital silence. */
-        a += (y - (a >> 15)) * cutoff;
-        b += ((a >> 15) - (b >> 15)) * cutoff;
-        /* The fuse shares the strike, velocity and chime decay, but the
-         * Nether poles only see the pitched signal. */
-        int sample = b >> 15;
-        rng = rng * 1664525u + 1013904223u;
-        if (hiss) {
-            int noise = (int)(rng >> 16) - 32768;
-            air += (noise - air) >> 1;
-            bass += (noise - bass) >> 3;
-            sample += op1_mul16(op1_mul16(air - bass, hiss), gain >> 7);
+    if (!gain && !level && !(v->pole1 >> 15) && !(v->pole2 >> 15)) {
+        /* Fully decayed chime: advance phases, but skip synthesis. */
+        uint32_t ph = v->phase, twin = v->twin, bar = v->bar;
+        for (int n = 0; n < OP1_BLOCK; ++n) {
+            uint32_t step = OP1_PITCH_INC[n];
+            ph += step;
+            twin += step + (step >> 11);
+            bar += 4u * step + (step >> 4);
+            out[n] = 0;
         }
-        out[n] = op1_sat16(sample);
-        if (!(n & 7)) {
-            int audible = op1_mul16(out[n] < 0 ? -out[n] : out[n], OP1_VOICE_ENV[n]);
-            if (audible > peak) peak = audible;
+        v->phase = ph; v->twin = twin; v->bar = bar;
+    } else {
+        if (!warp) carrier(v, out, sin, root, second, third, 0, 0);
+        else if (!grit) carrier(v, out, sin, root, second, third, warp, 0);
+        else carrier(v, out, sin, root, second, third, warp, grit);
+        if (octave) partials(v, out, sin, twin_gain, bell, octave, 2);
+        else if (bell) partials(v, out, sin, twin_gain, bell, 0, 1);
+        else partials(v, out, sin, twin_gain, 0, 0, 0);
+        if (crush) for (int n = 0; n < OP1_BLOCK; ++n) {
+            int y = out[n], crushed = ((y + 2048) >> 12) * 4096;
+            out[n] = y + op1_mul16(crushed - y, crush);
         }
+        envelope(v, out, gain, delta, cutoff);
     }
-    v->phase = ph; v->twin = twin; v->bar = bar; v->rng = rng;
-    v->air = air; v->bass = bass; v->pole1 = a; v->pole2 = b;
+    fuse(v, out, gain, delta, hiss);
+    int peak = 0;
+    for (int n = 0; n < OP1_BLOCK; n += 8) {
+        int audible = op1_mul16(out[n] < 0 ? -out[n] : out[n], OP1_VOICE_ENV[n]);
+        if (audible > peak) peak = audible;
+    }
     sc_meter[id] = ((sc_meter[id] + 0x01000000u) & 0xff000000u) | ((strike & 255u) << 16) | peak;
 }
 

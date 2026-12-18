@@ -5,12 +5,13 @@
 
 static cairo_surface_t *surface;
 
-static void draw(int dt)
+static SDL_Rect draw(int dt)
 {
     cairo_t *cr = cairo_create(surface);
-    panel(cr, dt);
+    SDL_Rect dirty = panel(cr, dt);
     cairo_destroy(cr);
     cairo_surface_flush(surface);
+    return dirty;
 }
 
 /* Render the same four bars for each patch. Include the complete release. */
@@ -115,9 +116,10 @@ static int run(int check)
         }
         Uint32 now = SDL_GetTicks();
         if (now - last >= 32) {
-            draw(now - last); last = now;
-            if (SDL_UpdateTexture(texture, NULL, cairo_image_surface_get_data(surface),
-                                  cairo_image_surface_get_stride(surface)) || SDL_RenderClear(renderer)
+            SDL_Rect dirty = draw(now - last); last = now;
+            int stride = cairo_image_surface_get_stride(surface);
+            const uint8_t *pixels = cairo_image_surface_get_data(surface) + dirty.y * stride + dirty.x * 4;
+            if (SDL_UpdateTexture(texture, &dirty, pixels, stride) || SDL_RenderClear(renderer)
                 || SDL_RenderCopy(renderer, texture, NULL, NULL)) return 1;
             SDL_RenderPresent(renderer);
             if (check && ++frames == 10) done = 1;

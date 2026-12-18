@@ -95,6 +95,28 @@ static void sound_checks(void)
     }
 }
 
+/* Replay one uninterrupted voice through the silent tail, then reopen it
+ * during a glide. Include green after long intervals of muted noise. A stale
+ * phase, noise seed or filter history changes the first samples on return. */
+static void transition_check(void)
+{
+    static const struct { int blocks; int16_t k[8]; } steps[] = {
+        {96, {0}}, {180, {14000, 0, 12000, MAX}}, {180, {MAX, MAX, MAX, 0}},
+        {4000, {0, 0, MAX, MAX}}, {120, {0, MAX, 0, 0}}, {240, {MAX, 0, 24000, MAX}}
+    };
+    uint32_t hash = 2166136261u;
+    int16_t out[OP1_BLOCK];
+    note(5, 72, 116, steps[0].k);
+    for (unsigned i = 0; i < sizeof steps / sizeof *steps; ++i) {
+        for (int b = 0; b < steps[i].blocks; ++b) {
+            for (int n = 0; n < OP1_BLOCK; ++n) host_pitch_inc[n] += 17;
+            ENGINE_sinecraft.render(OP1_VOICE(5), out, steps[i].k);
+            for (int n = 0; n < OP1_BLOCK; ++n) hash = (hash ^ (uint16_t)out[n]) * 16777619u;
+        }
+    }
+    CHECK(hash == 0xfad9b271u, "transition audio differs from 4fa90e6: %08x", hash);
+}
+
 static void frame(const int16_t *k, const char *label, int preview)
 {
     memcpy(host_knobs[0], k, 4 * sizeof *k);
@@ -143,6 +165,7 @@ int main(int argc, char **argv)
 {
     pt_init();
     sound_checks();
+    transition_check();
     screen_checks(argc > 1 && !strcmp(argv[1], "render"));
     return pt_done();
 }

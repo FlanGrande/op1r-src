@@ -12,6 +12,7 @@ static uint32_t previous[OP1_VOICES];
 static int age[OP1_VOICES], pulse, lift;
 static unsigned clock_ms;
 static int last_green, last_white;
+static int last_heat, last_cloud, last_ash;
 
 static int mix(int a, int b, int t) /* 0..256 */
 {
@@ -111,7 +112,7 @@ static int reveal(int color, int stage)
     return mix(BLACK, color, 2 * (fade < 0 ? -fade : fade));
 }
 
-static void moonlight(int t, int white)
+static void moonlight(int t, int drift)
 {
     int light = reveal(WHITE,t);
     star(160, 14, 4, light);
@@ -119,16 +120,18 @@ static void moonlight(int t, int white)
     star(299, 31, 2, light); star(19, 46, 2, light); star(225, 44, 2, light);
     star(113, 47, 2, light); star(194, 9, 1, light);
     int cloud = reveal(0x686b86,t);
-    int drift = (op1_sin(clock_ms >> 2) * 6) >> 15;
     PATH(48+drift,25,cloud,FINE, -32,0,-8,0,-6,2,-8,4,-17,4,-19,6,-17,8,15,8, UP, 1,4,25,4);
     PATH(270-drift,15,cloud,FINE, 5,0,29,0, UP, 12,4,-9,4,-11,6,-9,8,0,8,2,10,0,12,-28,12);
+}
 
+static void moon(int t, int white)
+{
     /* Center y=21 at the ends and 14 above the head. A nine-unit radius
      * leaves room for the nearest Creeper directly below the rising moon. */
     int u = white - 16384;
     int x = travel(106,214,white), y = OP1_Q10(14) + ((u*u >> 10)*7 >> 8);
     fill_q(x-OP1_Q10(12),y-OP1_Q10(12),OP1_Q10(24),OP1_Q10(24),BLACK);
-    square_q(x-OP1_Q10(9),y-OP1_Q10(9),OP1_Q10(18),MEDIUM,light);
+    square_q(x-OP1_Q10(9),y-OP1_Q10(9),OP1_Q10(18),MEDIUM,reveal(WHITE,t));
     int crater = reveal(0x888898,t);
     square_q(x-OP1_Q10(6),y-OP1_Q10(7),OP1_Q10(3),FINE,crater);
     square_q(x+OP1_Q10(2),y-OP1_Q10(3),OP1_Q10(3),FINE,crater);
@@ -147,7 +150,7 @@ static void flow(int x, int top, int bottom, int length, int offset, int color)
     if (end > span) fill_q(OP1_Q10(x), OP1_Q10(top), FINE, end-span, color);
 }
 
-static void cavern(int t, int hills)
+static void cavern(int t, int left, int right)
 {
     /* Broken netherrack ceiling, glowstone teeth and two falling lava seams. */
     int rock = reveal(BRICK,t), hot = reveal(LAVA,t), glow = reveal(EMBER,t);
@@ -157,25 +160,18 @@ static void cavern(int t, int hills)
          UP, 154,12,154,18,160,18,160,21,166,21,166,12, UP, 280,9,280,18,286,18,286,9);
     fill(33,18,2,4,glow); fill(156,14,3,3,glow); fill(162,16,2,3,glow);
     fill(282,11,2,5,glow);
-    /* Keep the streams clear of the peaks until the ridges recede. */
-    int open = hills > 128 ? hills-128 : 0;
-    int left = 47 + (18*open >> 7), right = 43 + (10*open >> 7);
     line(52,10,52,left,MEDIUM,hot); line(58,10,58,left,MEDIUM,hot);
     line(247,19,247,right,MEDIUM,hot); line(253,19,253,right,MEDIUM,hot);
-    flow(55,10,left,10,340,glow);
-    flow(250,19,right,7,880,glow);
 }
 
-static void sky(int heat, int hills, int white)
+static void dust(int t, unsigned ash)
 {
-    int t = convert(heat, 8);
     static const uint16_t dust[][2] = {{10,28},{45,41},{68,19},{92,38},{118,26},{136,12},
         {184,26},{204,38},{231,28},{254,42},{290,34},{307,53},{277,42},{97,58},{205,55}};
     for (unsigned i = 0; i < sizeof dust / sizeof dust[0]; ++i) {
-        int dy = (int)((clock_ms / 100 + i*5) % 12) * t >> 8;
+        int dy = (int)((ash + i*5) % 12) * t >> 8;
         fill(dust[i][0], dust[i][1]-dy, 1, i % 3 ? 1 : 2, mix(WHITE,EMBER,t));
     }
-    if (t < 128) moonlight(t,white); else cavern(t,hills);
 }
 
 static void peaks(int t)
@@ -239,6 +235,55 @@ static void valley(int heat, int hills)
     line(307,78,316,78,FINE,far);
     int trees = convert(heat, 76);
     if (trees < 128) grove(trees); else fungi(trees);
+}
+
+/* The SDK restores these rectangles before drawing the live layers. Keep
+ * the moon live for white sweeps. In the cavern the valley must be drawn
+ * over the moving lava: their antialiased edges meet on some panels. */
+static void backdrop(void *scr, int dt, int heat, int white)
+{
+    static const op1_rect_t moving[] = {
+        {0,80,319,159},   /* banks, water, shoulders */
+        {0,30,319,79},    /* valley, portrait, both mobs, arrow */
+        {93,0,227,29},    /* moon, motes */
+        {228,17,292,29},  /* skull and right lava */
+        {54,9,57,66}      /* left lava */
+    };
+    int t = convert(heat, 8), hills = convert(heat, 40);
+    int open = hills > 128 ? hills-128 : 0;
+    int left = 47 + (18*open >> 7), right = 43 + (10*open >> 7);
+    int cloud = t < 128 ? (op1_sin(clock_ms >> 2) * 6) >> 15 : 0;
+    int ash = t ? clock_ms / 100 % 12 : 0;
+    int changed = heat != last_heat || cloud != last_cloud || ash != last_ash;
+    op1_screen_regions(scr, moving, sizeof moving / sizeof *moving);
+    if (changed) {
+        last_heat = heat; last_cloud = cloud; last_ash = ash;
+        op1_screen_static_dirty(scr);
+    }
+    /* A changed frame may already have restored the old background.
+     * Repaint immediately; the next capture will store the new pixels. */
+    int capture = op1_screen_static(scr);
+    if (capture || changed) {
+        op1_screen_draw(scr, dt);
+        dust(t, ash);
+        if (t < 128) {
+            moonlight(t, cloud);
+            valley(heat, hills);
+        } else cavern(t, left, right);
+        if (capture) op1_screen_static_done(scr);
+    }
+    if (t < 128) moon(t, white);
+    else {
+        int glow = reveal(EMBER,t);
+        flow(55,10,left,10,340,glow);
+        flow(250,19,right,7,880,glow);
+        valley(heat, hills);
+    }
+}
+
+static void banks(int heat)
+{
+    int back = convert(heat, 46);
     int moss = mix(0x00c583, RED, convert(heat, 91));
     int rock = mix(0x505270, 0x9f3044, convert(heat, 115));
     int glint = mix(moss, mix(0xafffde, 0xffc66b, back), pulse >> 2);
@@ -439,6 +484,7 @@ static void init(void *scr)
     for (int i = 0; i < OP1_VOICES; ++i) { previous[i] = sc_meter[i]; age[i] = 1000; }
     clock_ms = pulse = lift = 0;
     last_green = last_white = 0;
+    last_heat = -1;
 }
 
 /* Draw an intermediate frame between encoder detents. Keep first frame,
@@ -456,7 +502,6 @@ static void update(void *scr, int dt)
 {
     int16_t k[4];
     op1_synth_knobs_live(OP1_SCREEN_SLOT & 7, k);
-    op1_screen_draw(scr, dt);
     raster = op1_raster();
     int delta = dt < 1 || dt > 100 ? 33 : dt;
     int loud = 0, youngest = 1000;
@@ -474,9 +519,8 @@ static void update(void *scr, int dt)
     lift = active && youngest < 180 ? 3 - youngest / 60 : 0;
     int heat = (k[3] + 127) >> 7;
     int green = movement(k[1], &last_green), white = movement(k[2], &last_white);
-    int hills = convert(heat,40);
-    sky(heat,hills,white);
-    valley(heat,hills);
+    backdrop(scr,dt,heat,white);
+    banks(heat);
     shore(heat);
     creeper(green);
     archer(white);

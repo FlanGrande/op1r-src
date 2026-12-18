@@ -21,6 +21,7 @@ void stop_all(void);
 int lit_key(int note);
 void audio_block(int16_t out[FRAMES]);
 
-void panel(cairo_t *cr, int dt);
+/* The panel lives on a persistent image surface. Return its changed area. */
+SDL_Rect panel(cairo_t *cr, int dt);
 void handle(const SDL_Event *e);
 #endif

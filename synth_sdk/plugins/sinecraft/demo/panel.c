@@ -159,20 +159,31 @@ static void key(int semitone, int x, int black)
          playing ? INK : (black ? 0xc7caca : GRAY), 1);
 }
 
-void panel(cairo_t *cr, int dt)
+/* Redraw the case and controls only when something visible changes. The
+ * sequencer can light keys without an input event, so sample those too. */
+static int controls_changed(void)
 {
-    ctx = cr;
+    int notes = 0;
+    for (int i = 0; i < 25; ++i)
+        if (lit_key(12*(octave+1) + i)) notes |= 1 << i;
+    const int state[] = {
+        host_knobs[0][0], host_knobs[0][1], host_knobs[0][2], host_knobs[0][3],
+        octave, sustain, looping, knob_at(mx,my), button_at(mx,my), key_at(mx,my), drag, notes
+    };
+    static int last[sizeof state / sizeof *state];
+    if (!memcmp(last, state, sizeof state)) return 0;
+    memcpy(last, state, sizeof state);
+    return 1;
+}
+
+static void controls(void)
+{
     rect(0, 0, WIDTH, HEIGHT, 0, CASE);
     for (int i = 0; i < 4; i++) rect(35 + (i&1)*14, 24 + (i>>1)*14, 12, 12, 2, colors[i]);
     text("sinecraft", 73, 49, 32, INK, 0);
     text("FLAN   /   OP-1", 964, 44, 16, GRAY, 0);
     rect(35, 70, 672, 355, 16, 0xaeb1af);
     rect(35, 70, 672, 352, 16, 0x191b1d);
-    cairo_save(ctx);
-    cairo_translate(ctx, 51, 86); cairo_scale(ctx, 2, 2);
-    cairo_rectangle(ctx, 0, 0, 320, 160); cairo_clip(ctx);
-    SCREEN_sinecraft.update(NULL, dt);
-    cairo_restore(ctx);
     for (int i = 0; i < 4; ++i) knob(i);
     buttons();
     for (int i = 0; i < 15; i++) key(natural[i], KEY_X + i*KEY_W+1, 0);
@@ -184,6 +195,22 @@ void panel(cairo_t *cr, int dt)
     rect(700, 702, 9, 9, 4, sustain ? colors[1] : 0xb6bab6);
     text("Enter  loop", 790, 712, 14, GRAY, 0);
     text("Esc  stop", 1011, 712, 14, GRAY, 0);
+}
+
+SDL_Rect panel(cairo_t *cr, int dt)
+{
+    const SDL_Rect display = {51, 86, 640, 320};
+    ctx = cr;
+    int redraw = controls_changed();
+    if (redraw) controls();
+    cairo_save(ctx);
+    cairo_new_path(ctx);
+    cairo_rectangle(ctx, display.x, display.y, display.w, display.h);
+    cairo_clip(ctx);
+    cairo_translate(ctx, display.x, display.y); cairo_scale(ctx, 2, 2);
+    SCREEN_sinecraft.update(NULL, dt);
+    cairo_restore(ctx);
+    return redraw ? (SDL_Rect){0, 0, WIDTH, HEIGHT} : display;
 }
 
 static void turn(int k, int delta)
