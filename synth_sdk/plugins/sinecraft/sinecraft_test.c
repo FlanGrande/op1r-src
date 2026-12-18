@@ -4,7 +4,7 @@
 
 enum { MAX = 32767 };
 static const int16_t zero[8] = {0}, ice[8] = {0, 0, MAX}, fuse[8] = {0, MAX},
-    glitch[8] = {MAX}, wall[8] = {MAX, MAX, 0, MAX}, all[8] = {MAX, MAX, MAX, MAX};
+    glitch[8] = {MAX}, wall[8] = {MAX, 0, 0, MAX}, all[8] = {MAX, MAX, MAX, MAX};
 
 static void note(int slot, int midi, int vel, const int16_t *k)
 {
@@ -39,6 +39,28 @@ static Sound hit(const int16_t *k, int velocity)
     return play(0, k, 60);
 }
 
+/* Hold every oscillator at its zero crossing to measure only the fuse.
+ * Compare normalized high-frequency energy across the red sweep, allowing
+ * for different random sparks in each window. */
+static void fuse_check(void)
+{
+    int16_t k[8] = {0, MAX};
+    note(0, 72, 127, k);
+    memset(host_pitch_inc, 0, sizeof host_pitch_inc);
+    /* Let the felt transient decay, then average a full breathing cycle. */
+    play(0, k, 2400);
+    Sound ref = play(0, k, 4096);
+    CHECK(ref.rms > 300, "no isolated fuse");
+    for (int step = 1; step <= 4; ++step) {
+        k[3] = MAX * step / 4;
+        play(0, k, 80);
+        Sound s = play(0, k, 4096);
+        CHECK(fabs(s.rms / ref.rms - 1) < .05 && fabs(s.edge / s.rms - ref.edge / ref.rms) < .03,
+              "Nether %d%%: fuse level %.1f vs %.1f, brightness %.3f vs %.3f",
+              step * 25, s.rms, ref.rms, s.edge / s.rms, ref.edge / ref.rms);
+    }
+}
+
 static void sound_checks(void)
 {
     Sound pad = hit(zero, 127);
@@ -57,7 +79,8 @@ static void sound_checks(void)
     CHECK(hit(glitch, 127).edge > pad.edge * 2, "no phase steps");
     CHECK(hit(fuse, 127).edge > pad.edge * 2, "no hiss");
     Sound dark = hit(wall, 127);
-    CHECK(dark.rms > 1000 && dark.edge < pad.edge * 1.5, "Nether should preserve body, cut hiss");
+    CHECK(dark.rms > 1000 && dark.edge < pad.edge * 1.5, "Nether should preserve body, soften harmonics");
+    fuse_check();
     hit(all, 127);
     play(0, all, 3300);
     CHECK(play(0, all, 60).rms < 2, "hiss outlived chime");
@@ -82,6 +105,7 @@ static void frame(const int16_t *k, const char *label, int preview)
 static void screen_checks(int preview)
 {
     const int16_t halfway[8] = {12000, 14000, 17000, 15500};
+    const int16_t dusk[8] = {0, 0, 0, 8000}, nether[8] = {0, 0, 0, MAX};
     SCREEN_sinecraft.init(0);
     frame(zero, "Overworld / clean pad", preview);
     int calm = pt_nlines;
@@ -90,7 +114,9 @@ static void screen_checks(int preview)
     frame(ice, "Skeleton / celesta", preview);
     CHECK(pt_nlines > calm, "Skeleton missing");
     frame(glitch, "Herobrine / phase", preview);
+    frame(dusk, "Cavern / first quarter", preview);
     frame(halfway, "Crossing / mid sweep", preview);
+    frame(nether, "Nether / fortress", preview);
     for (int i = 0; i < OP1_VOICES; i++) {
         note(i, 52 + i * 3, 115, all);
         play(i, all, 19);

@@ -4,8 +4,8 @@
 #include "sinecraft.h"
 
 enum { BLACK = 0, BLUE = 0x519fff, GREEN = 0x00ed95, WHITE = 0xf5f6ff,
-       RED = 0xff375d, ICE = 0xb4daff, INK = 0x465b9d, GOLD = 0xe8b578,
-       COPPER = 0xad6c46, BONE = 0x989ab5 };
+       RED = 0xff375d, ICE = 0xb4daff, GOLD = 0xe8b578, COPPER = 0xad6c46,
+       LAVA = 0xff602a, EMBER = 0xffba50, BRICK = 0xb63550 };
 enum { HAIRLINE = 832, FINE = 1060, MEDIUM = 1360, BOLD = 1710 }; /* Q10 */
 static void *raster;
 static uint32_t previous[OP1_VOICES];
@@ -71,11 +71,18 @@ static op1_pt orbit(int radius, int angle)
                     OP1_Q10(75) - ((op1_sin(angle + 2048) * radius) >> 5)};
 }
 
-static void sky(int heat)
+/* Different silhouettes replace each other at different depths. Fade each
+ * through black so both outlines never compete for the same few pixels. */
+static int reveal(int color, int stage)
 {
-    int t = convert(heat, 0);
-    int disk = mix(0x758fff, RED, t), rim = mix(0x444e88, 0x953045, t);
-    int light = mix(WHITE, 0xffb060, t);
+    int fade = stage - 128;
+    return mix(BLACK, color, 2 * (fade < 0 ? -fade : fade));
+}
+
+static void moonlight(int t)
+{
+    int disk = reveal(0x758fff,t), rim = reveal(0x444e88,t);
+    int light = reveal(WHITE,t);
     /* Broken lunar halo. The two ends vanish behind distant peaks. */
     for (int i = -14; i < 14; i++) {
         int a = i * 128;
@@ -84,65 +91,121 @@ static void sky(int heat)
         if (i % 2 == 0 && i) stroke(orbit(55, a), orbit(i % 4 ? 57 : 62, a), FINE, disk);
     }
     star(160, 14, 4, light);
-    star(35, 13, 3, light); star(83, 37, 2, ICE); star(217, 19, 3, light);
-    star(299, 31, 2, light); star(19, 46, 2, ICE);
-    static const uint16_t dust[][2] = {{10,24},{49,38},{68,17},{90,12},{118,20},
-        {184,10},{203,30},{231,45},{254,18},{287,14},{307,53},{277,42},{97,58}};
-    for (unsigned i = 0; i < sizeof dust / sizeof dust[0]; ++i) {
-        int dy = (int)((clock_ms / 100 + i*5) % 9) * t >> 8;
-        fill(dust[i][0], dust[i][1]-dy, 1, i % 3 ? 1 : 2, light);
-    }
-    int cloud = mix(0x686b86, 0xb23c4f, t);
+    star(35, 13, 3, light); star(83, 37, 2, light); star(217, 19, 3, light);
+    star(299, 31, 2, light); star(19, 46, 2, light);
+    int cloud = reveal(0x686b86,t);
     int drift = (op1_sin(clock_ms >> 2) * 6) >> 15;
     PATH(48+drift,25,cloud,FINE, -32,0,-8,0,-6,2,-8,4,-17,4,-19,6,-17,8,15,8, UP, 1,4,25,4);
     PATH(270-drift,15,cloud,FINE, 5,0,29,0, UP, 12,4,-9,4,-11,6,-9,8,0,8,2,10,0,12,-28,12);
-    /* Angular ridges and snow cuts; subdued behind the block silhouettes. */
-    int ridge = mix(0x484471, 0x773147, convert(heat, 18));
-    PATH(0,0,ridge,FINE, 4,73,26,60,40,67,64,47,83,64,94,58,114,73,127,69,
-        UP, 64,47,60,57,65,61,61,67, UP, 40,67,49,71, UP, 88,68,83,64);
-    PATH(196,0,ridge,FINE, 0,74,21,62,31,67,54,47,75,64,93,55,120,73,
-        UP, 54,47,54,56,61,63, UP, 31,67,23,73, UP, 93,55,88,64);
-    int snow = mix(0x8183ad, 0xff6945, t);
-    PATH(64,47,snow,FINE, -11,9,0,0,10,9, UP, -6,6,-2,6,0,9,3,7,6,8);
-    PATH(250,47,snow,FINE, -10,9,0,0,10,8, UP, -5,5,0,8,3,6);
+}
+
+static void cavern(int t)
+{
+    /* Broken netherrack ceiling, glowstone teeth and two falling lava seams. */
+    int rock = reveal(BRICK,t), hot = reveal(LAVA,t), glow = reveal(EMBER,t);
+    PATH(0,0,rock,MEDIUM, 4,20,18,20,18,13,43,13,43,8,77,8,77,16,96,16,96,24,104,24,
+         104,11,128,11,128,6,152,6,152,12,169,12,169,7,196,7,196,16,209,16,209,10,
+         241,10,241,18,259,18,259,8,291,8,291,14,308,14,308,23,316,23);
+    PATH(0,0,hot,FINE, 32,13,32,25,38,25,38,13, UP, 79,12,89,12, UP, 110,15,117,15,117,20,123,20,
+         UP, 154,12,154,18,162,18,162,22,167,22,167,12, UP, 281,8,281,19,286,19,286,8);
+    fill(34,18,2,5,glow); fill(156,14,4,3,glow); fill(163,16,2,4,glow);
+    fill(283,11,2,5,glow);
+    PATH(0,0,hot,MEDIUM, 52,8,52,67, UP, 58,8,58,67, UP, 244,18,244,57, UP, 248,18,248,57);
+    int drop = clock_ms / 100;
+    fill(54,12+drop%42,2,10,glow); fill(246,22+(drop+12)%26,1,7,glow);
+}
+
+static void sky(int heat)
+{
+    int t = convert(heat, 8);
+    if (t < 128) moonlight(t); else cavern(t);
+    static const uint16_t dust[][2] = {{10,28},{45,41},{68,27},{92,38},{118,26},
+        {184,26},{204,38},{231,28},{254,42},{290,34},{307,53},{277,42},{97,58}};
+    for (unsigned i = 0; i < sizeof dust / sizeof dust[0]; ++i) {
+        int dy = (int)((clock_ms / 100 + i*5) % 12) * t >> 8;
+        fill(dust[i][0], dust[i][1]-dy, 1, i % 3 ? 1 : 2, mix(WHITE,EMBER,t));
+    }
+}
+
+static void peaks(int t)
+{
+    int ridge = reveal(0x58547d,t), snow = reveal(0x969bc9,t);
+    PATH(0,0,ridge,FINE, 4,70,20,70,20,64,43,64,43,59,54,59,54,52,63,52,63,46,74,46,
+         74,53,81,53,81,61,89,61,89,66,97,66,97,59,105,59,105,68,115,68,115,73,125,73);
+    PATH(0,0,ridge,FINE, 196,73,209,73,209,67,218,67,218,59,229,59,229,63,238,63,238,54,
+         246,54,246,46,260,46,260,52,267,52,267,61,275,61,275,68,303,68,303,74,316,74);
+    PATH(0,0,snow,FINE, 54,52,63,52,63,46,74,46,74,53,81,53, UP, 61,56,69,56,69,59,75,59,
+         UP, 238,54,246,54,246,46,260,46,260,52,267,52, UP, 248,57,256,57,256,54);
+}
+
+static void fortress(int t)
+{
+    int basalt = reveal(0x922942,t), rim = reveal(0xe24055,t), fire = reveal(EMBER,t);
+    /* Sheer basalt columns on the left, bridge spanning the right ravine. */
+    PATH(0,0,basalt,MEDIUM, 4,67,16,67,16,54,25,54,25,64,39,64,39,60,47,60,47,67,65,67,
+         65,50,72,50,72,38,78,38,78,71,86,71,86,56,97,56,97,65,113,65,113,48,125,48);
+    PATH(0,0,rim,FINE, 68,57,68,72, UP, 75,42,75,50, UP, 106,65,106,76, UP, 44,70,63,70);
+    PATH(0,0,basalt,MEDIUM, 196,62,229,62,229,67,233,67,233,81,239,81,239,67,243,67,243,62,
+         265,62,265,67,269,67,269,76,275,76,275,67,279,67,279,62,316,62);
+    PATH(0,0,rim,FINE, 196,55,209,55, UP, 229,55,291,55, UP, 311,55,316,55);
+    for (int x = 209; x <= 291; x += 82) {
+        PATH(x,0,rim,MEDIUM, 0,55,0,36,5,36,5,40,9,40,9,36,13,36,13,40,17,40,17,36,21,36,21,55);
+        PATH(x,0,basalt,FINE, 2,62,2,78, UP, 18,62,18,78, UP, 0,44,21,44);
+        fill(x+5,48,2,5,fire); fill(x+13,48,2,5,fire);
+    }
+}
+
+static void grove(int t)
+{
+    int leaf = reveal(0x18c588,t), trunk = reveal(COPPER,t);
+    fill(12,53,30,24,BLACK);
+    PATH(27,52,leaf,MEDIUM, -14,21,-14,7,-9,7,-9,1,8,1,8,7,14,7,14,21,-14,21);
+    PATH(26,73,trunk,MEDIUM, -3,14,-3,0, UP, 4,14,4,0);
+    for (int i = 0; i < 2; ++i) {
+        int x = i ? 303 : 285, y = i ? 61 : 50;
+        fill(x-9,y,18,36-(y-50),BLACK);
+        PATH(x,y,leaf,MEDIUM, -8,19,-8,13,-5,13,-5,6,-3,6,-3,0,3,0,3,6,5,6,5,13,8,13,8,19,-8,19);
+        line(x,y+19,x,86,MEDIUM,trunk);
+    }
+}
+
+static void fungi(int t)
+{
+    /* A crimson fungus with weeping vines; a smaller cap on the far bank. */
+    int cap = reveal(RED,t), stem = reveal(0xb73960,t), light = reveal(EMBER,t);
+    fill(7,42,35,36,BLACK);
+    PATH(24,42,cap,MEDIUM, -16,17,-16,7,-10,7,-10,1,11,1,11,7,17,7,17,17,-16,17,
+         UP, -12,17,-12,29, UP, -8,17,-8,23, UP, 13,17,13,32);
+    PATH(24,59,stem,MEDIUM, -3,28,-3,0, UP, 4,28,4,0);
+    fill(18,52,4,4,light); fill(29,47,3,3,light);
+    fill(297,66,17,16,BLACK);
+    PATH(305,67,cap,MEDIUM, -8,8,-8,3,-4,3,-4,0,5,0,5,3,9,3,9,8,-8,8, UP, 0,8,0,19);
+    fill(307,71,2,2,light);
 }
 
 /* A winding river through a cutaway of grass blocks. Each ledge has its
  * own contour, depth and staggered root line. */
 static void valley(int heat)
 {
+    int hills = convert(heat, 40);
+    if (hills < 128) peaks(hills); else fortress(hills);
     int back = convert(heat, 46), far = mix(0x307268, 0xad293f, back);
     PATH(0,0,far,FINE, 4,80,22,80,22,76,50,76,50,81,60,81,60,74,77,74,77,78,98,78,98,85,126,85,
         UP, 78,82,91,82, UP, 63,78,70,78, UP, 83,88,116,88);
     PATH(196,0,far,FINE, 0,85,22,85,22,79,38,79,38,74,57,74,57,78,80,78,80,73,94,73,94,79,120,79,
         UP, 7,89,32,89, UP, 42,78,50,78);
-    int leaf = mix(0x18c588, RED, convert(heat, 61));
-    int trunk = mix(0x997057, 0xb64743, back);
-    fill(12,54,30,24,BLACK);
-    PATH(27,52,leaf,MEDIUM, -14,21,-14,7,-9,7,-9,1,8,1,8,7,14,7,14,20,5,20,
-        UP, 1,17,-6,17,-6,21,-14,21, UP, -9,7,-3,7, UP, 1,5,5,5,5,10,10,10);
-    PATH(26,69,trunk,MEDIUM, -3,18,-3,0, UP, 4,18,4,0,11,-6);
-    PATH(26,69,leaf,FINE, -4,-3,-8,-3,-8,-6, UP, 1,-9,1,-6);
-    /* Pairs of small pines on the opposite bank. */
-    for (int i = 0; i < 3; ++i) {
-        int x = 281 + i*12, y = i == 1 ? 49 : 58 + i*2;
-        line(x, y, x, 87, FINE, far);
-        for (int j = 0; j < (i == 1 ? 4 : 3); j++) {
-            int r = 3+j, top = y + j*6;
-            line(x-r, top+r, x, top, MEDIUM, leaf);
-            line(x, top, x+r, top+r, MEDIUM, leaf);
-        }
-    }
+    int trees = convert(heat, 76);
+    if (trees < 128) grove(trees); else fungi(trees);
     int moss = mix(0x00c583, RED, convert(heat, 91));
     int rock = mix(0x505270, 0x9f3044, convert(heat, 115));
     int glint = mix(moss, mix(0xafffde, 0xffc66b, back), pulse >> 1);
-    PATH(0,0,moss,MEDIUM, 4,87,38,87,47,82,62,82, UP, 38,87,38,99,50,99,50,105,72,105,72,111,98,111,
+    PATH(0,0,moss,MEDIUM, 4,87,43,87,43,82,62,82, UP, 38,87,38,99,50,99,50,105,72,105,72,111,98,111,
         UP, 4,92,12,92,12,96,16,96,16,92,25,92, UP, 32,92,38,92);
     PATH(0,0,rock,FINE, 4,116,14,116,14,113,30,113,30,120,54,120,54,127,76,127,
         UP, 10,109,10,102,14,102, UP, 19,100,23,100, UP, 38,102,38,109, UP, 50,108,50,114,
         UP, 72,114,72,119,81,119);
-    PATH(220,0,moss,MEDIUM, 0,108,22,108,22,101,37,101,37,92,49,86,96,86,
-        UP, 37,92,79,92,87,86, UP, 79,92,79,99,96,99);
+    PATH(220,0,moss,MEDIUM, 0,108,22,108,22,101,37,101,37,92,45,92,45,86,96,86,
+        UP, 45,92,79,92,79,99,96,99);
     PATH(220,0,rock,FINE, 22,108,22,117, UP, 37,101,37,112, UP, 78,102,78,112,87,112,87,119,96,119,
         UP, 66,103,73,103, UP, 68,109,68,114, UP, 8,124,30,124,30,119,52,119,52,114);
     PATH(220,0,glint,FINE, 38,96,45,96,45,100,49,100,49,96,56,96, UP, 64,96,74,96, UP, 24,104,33,104);
@@ -165,88 +228,74 @@ static void shore(int heat)
         line(278-span-drift, y+2, 278+span-drift, y+2, FINE, c);
         if (i > 1) line(x+span+4, y, x+span+13, y, HAIRLINE, water);
     }
-    PATH(26,87,water,MEDIUM, 0,0,0,28,-3,31, UP, 7,0,7,28,10,31, UP, -5,31,13,31);
-    PATH(276,92,water,MEDIUM, 0,0,0,25,-3,28, UP, 8,0,8,24,12,28, UP, -6,28,16,28);
+    PATH(26,87,water,MEDIUM, 0,0,0,31, UP, 7,0,7,31, UP, -5,31,13,31);
+    PATH(276,92,water,MEDIUM, 0,0,0,28, UP, 8,0,8,28, UP, -6,28,16,28);
     int flow = clock_ms / 90 % 14;
     fill(29, 89+flow, 1, 9, foam); fill(280, 94+flow, 1, 8, foam);
     int near = convert(heat, 176), grass = mix(GREEN, RED, near);
     int earth = mix(0x545674, 0xa33244, near);
     PATH(0,0,earth,FINE, 3,133,21,133,21,138,33,138,33,146,41,146,41,154,62,154,
-        UP, 68,154,68,143,80,143,80,134,87,130,112,130, UP, 80,134,103,134);
+        UP, 68,154,68,143,80,143,80,134,100,134);
     PATH(220,0,earth,FINE, 0,141,23,141,23,150,38,150,38,154, UP, 58,154,74,154,74,145,89,145,89,133,96,133);
-    PATH(0,0,grass,MEDIUM, 3,133,21,133,21,138,33,138, UP, 68,143,80,143,80,134,100,134,
-        UP, 6,124,11,130, UP, 14,130,14,121, UP, 17,130,20,126, UP, 72,140,69,136, UP, 75,140,76,133);
-    PATH(220,0,grass,MEDIUM, 4,141,23,141,23,150,38,150, UP, 74,145,89,145,89,133,96,133,
-        UP, 8,132,12,138, UP, 15,138,14,128, UP, 18,138,22,134, UP, 81,142,80,135, UP, 84,142,87,137);
-    /* Two tiny stepping flowers become sparks over the lava. */
-    PATH(26,137,grass,FINE, 0,0,0,-7, UP, 0,-2,4,-5);
-    PATH(296,151,grass,FINE, 0,0,0,-13, UP, 0,-5,-4,-8);
-    int poppy = mix(RED, 0xffb359, near);
-    fill(23,127,6,3,poppy); fill(25,125,2,2,poppy);
-    fill(293,135,6,3,poppy); fill(295,133,2,2,poppy);
+    PATH(0,0,grass,MEDIUM, 3,133,21,133,21,138,33,138, UP, 68,143,80,143,80,134,100,134);
+    PATH(220,0,grass,MEDIUM, 4,141,23,141,23,150,38,150, UP, 74,145,89,145,89,133,96,133);
+    if (near < 128) {
+        PATH(0,0,grass,MEDIUM, 6,124,11,130, UP, 14,130,14,121, UP, 17,130,20,126,
+             UP, 228,132,232,138, UP, 235,138,235,128, UP, 238,138,242,134);
+        PATH(26,137,grass,FINE, 0,0,0,-7, UP, 0,-2,4,-5);
+        PATH(296,145,grass,FINE, 0,0,0,-10, UP, 0,-3,4,-6);
+        fill(23,127,6,3,RED); fill(25,125,2,2,RED);
+        fill(293,132,6,3,RED); fill(295,130,2,2,RED);
+    } else {
+        int flame = reveal(EMBER,near);
+        int h = clock_ms / 170 % 4;
+        for (int i = 0; i < 2; ++i) {
+            int x = i ? 234 : 12, y = i ? 140 : 132;
+            fill(x-5,y-6-h,3,6+h,LAVA);
+            fill(x-1,y-12+h,3,12-h,flame);
+            fill(x+3,y-5,3,5,RED);
+            fill(x+4,y-10-h,2,2,flame);
+        }
+    }
 }
 
 static void creeper(int amount)
 {
     if (!amount) return;
-    int size = 16 + (amount * 36 >> 8);
-    int u = (size+4) >> 3, cx = 54 + (amount * 36 >> 8);
-    int y = 74 - (amount * 44 >> 8), x = cx - size/2;
-    int c = mix(0x3c9970, GREEN, amount), shade = mix(0x164837,0x008252,amount);
-    int bottom = y+size, side = size/7;
-    fill(x-2,y-side-2,size+side+4,size+side+4,BLACK);
-    fill(cx-size/3-2,bottom,size*2/3+4,size+3,BLACK);
+    /* A single flat mask. Scale and shoulder overlap give the depth. */
+    int half = 8 + (amount * 16 >> 8), u = (half+2) >> 2;
+    int cx = 55 + (amount * 36 >> 8), cy = 82 - (amount * 26 >> 8);
+    int x = cx-half, y = cy-half, size = 2*half, body = half*2/3;
+    int c = mix(0x40af78, GREEN, amount);
+    fill(x-2,y-2,size+4,size+4,BLACK);
+    fill(cx-body-2,cy+half,2*body+4,size+2,BLACK);
+    line(x,y,x+size,y,MEDIUM,c); line(x,y,x,y+size,MEDIUM,c);
+    line(x+size,y,x+size,y+size,MEDIUM,c); line(x,y+size,x+size,y+size,MEDIUM,c);
     for (int s = -1; s <= 1; s += 2) {
-        int edge = cx+s*size/3;
-        line(edge,bottom,edge,bottom+size,MEDIUM,shade);
-        line(edge,bottom+size,edge-s*u,bottom+size,FINE,c);
-        int eye = cx+s*2*u;
-        fill(eye-u,y+2*u,u*2,u*2,c);
-        if (u >= 4) fill(eye-u+2,y+2*u+2,2*u-4,2*u-4,shade);
+        int edge = cx+s*body;
+        line(edge,y+size,edge,y+size*2,MEDIUM,c);
+        line(edge,y+size*2,edge-s*u,y+size*2,MEDIUM,c);
+        fill(cx+s*2*u-u,cy-2*u,2*u,2*u,c);
     }
-    line(x,y,x+size,y,MEDIUM,c); line(x,y,x,bottom,MEDIUM,c);
-    line(x+size,y,x+size,bottom,MEDIUM,c); line(x,bottom,x+size,bottom,MEDIUM,c);
-    line(x,y,x+side,y-side,FINE,shade); line(x+side,y-side,x+side+size,y-side,FINE,shade);
-    line(x+size,y,x+size+side,y-side,FINE,c); line(x+size+side,y-side,x+size+side,bottom-side,FINE,shade);
-    line(x+size+side,bottom-side,x+size,bottom,FINE,shade);
-    int mouth = y+size/2;
-    fill(cx-u,mouth,2*u,2*u,c);
-    fill(cx-2*u,mouth+u,u,2*u,c); fill(cx+u,mouth+u,u,2*u,c);
-    if (u >= 4) {
-        fill(cx-u+2,mouth+2,2*u-4,u,shade);
-        fill(cx-2*u+2,mouth+u+2,4*u-4,u-3,shade);
-    }
-    if (size >= 30) {
-        PATH(cx,bottom,shade,FINE, -4,1,-4,6,2,6,2,11, UP, 6,16,0,16,0,22,-6,22,-6,27,
-            UP, -9,10,-9,14,-5,14, UP, 6,4,10,4);
-        PATH(x,y,shade,FINE, 3,9,3,4,9,4, UP, 13,3,13,6,18,6);
-        for (int i = 0; i < 4; i++) line(x+size+2,y+4*i+3,x+size+side-1,y+4*i,FINE,shade);
-    }
+    fill(cx-u,cy,2*u,2*u,c);
+    fill(cx-2*u,cy+u,u,2*u,c); fill(cx+u,cy+u,u,2*u,c);
 }
 
 static void archer(int amount)
 {
     if (!amount) return;
     int c = mix(0xbbc3d4, WHITE, amount);
-    fill(264,19,30,66,BLACK);
-    fill(248,35,18,31,BLACK);
-    /* The angled skull, the rib cage, the two knees bent in opposition. */
-    PATH(276,23,c,MEDIUM, -11,0,10,0,10,17,6,17,6,21,-7,21,-7,17,-11,17,-11,0,
-        UP, -2,12,0,12,0,14, UP, -7,17,6,17);
-    PATH(276,23,BONE,FINE, -11,0,-6,-3,15,-3,15,14,10,17, UP, 10,0,15,-3,
-        UP, -4,17,-4,20, UP, -1,17,-1,20, UP, 2,17,2,20);
-    fill(268,30,5,4,c); fill(277,30,5,4,c);
-    PATH(276,44,BONE,MEDIUM, 0,0,1,21, UP, -5,21,-8,30,-8,40,-12,40,
-        UP, 5,21,10,29,13,40,9,40, UP, 7,4,18,11,14,14,-9,4);
-    PATH(276,44,c,MEDIUM, -6,20,7,20,5,24,-4,24,-6,20, UP, -6,25,-10,31,-10,38,
-        UP, 6,24,8,30,11,37, UP, -6,3,-24,5,-24,8,-7,6);
-    for (int i = 0; i < 3; ++i) {
-        int y = 50+i*4;
-        line(268+i,y,283-i,y,MEDIUM,c); line(268+i,y,268+i,y+2,FINE,c);
-    }
+    fill(262,20,28,65,BLACK);
+    fill(245,32,19,38,BLACK);
+    PATH(276,23,c,MEDIUM, -11,0,11,0,11,16,7,16,7,21,-7,21,-7,16,-11,16,-11,0,
+         UP, -3,18,-3,21, UP, 3,18,3,21);
+    fill(268,30,5,4,c); fill(278,30,5,4,c); fill(274,35,2,2,c);
+    PATH(276,44,c,BOLD, 0,0,0,22, UP, -7,10,7,10, UP, -6,16,6,16,
+         UP, -6,40,-6,22,6,22,6,40, UP, -10,40,-6,40, UP, 2,40,6,40,
+         UP, -26,7,-8,4,8,4,13,10);
     /* Bow limbs, grip, string and arrow. Tip stops eight units from temple. */
     PATH(250,51,GOLD,BOLD, 4,-20,4,-16,-2,-10,-3,-3,-1,4,3,10,10,14,12,17);
-    PATH(250,51,BONE,FINE, 4,-19,16,-4,12,16);
+    PATH(250,51,ICE,FINE, 4,-19,16,-4,12,16);
     int x = 240 - (40 * amount >> 8), y = 53 + (11 * amount >> 8);
     /* Leave a dark gap where the arrow crosses the halo and mountains. */
     line(x-2,y,x+29,y-7,OP1_Q10(12),BLACK);
@@ -257,58 +306,33 @@ static void archer(int amount)
 static void portrait(int blue)
 {
     int y = 34 - lift;
-    /* Foreground knockout and drop shoulders. The staggered seams carry
-     * the knob blue; leave the planes of the shirt and face almost black. */
+    /* One outline per plane, with the blue concentrated in the shirt. */
     fill(96,y+62,128,64+lift,BLACK);
     fill(124,y-3,72,70,BLACK);
-    PATH(160,y,BLUE,BOLD, -62,93,-62,69,-53,63,-24,63, UP, 24,63,53,63,62,69,62,93,
-         UP, -62,93,-32,93,-32,115, UP, 62,93,32,93,32,115,
-         UP, -32,93,-32,71, UP, 32,93,32,71);
-    PATH(160,y,INK,MEDIUM, -62,69,-38,69,-32,73, UP, 62,69,38,69,32,73,
-         UP, -56,73,-56,88,-47,88, UP, 56,73,56,88,47,88,
-         UP, -28,88,-28,109,-20,109,-20,114, UP, 28,79,28,101,21,101,21,111);
-    PATH(160,y,ICE,FINE, -58,69,-39,69, UP, 58,69,39,69, UP, -62,89,-33,89, UP, 33,89,62,89);
-    PATH(160,y,GOLD,MEDIUM, -60,95,-60,114, UP, -34,95,-34,108, UP, 60,95,60,114, UP, 34,95,34,108);
-    PATH(160,y,COPPER,FINE, -56,99,-56,109, UP, 56,99,56,109, UP, 43,101,43,105,48,105);
-    PATH(160,y,BLUE,MEDIUM, -22,64,-22,70,-14,70,-14,76,-7,76,-7,81,7,81,7,76,14,76,14,70,22,70,22,64,
-         UP, -31,116,-4,116,-4,112,15,112,15,116,30,116);
-    PATH(160,y,ICE,FINE, -17,65,-17,67,-10,67,-10,72,10,72,10,67,17,67,17,65);
-    PATH(160,y,INK,FINE, -11,88,-11,98,-6,98,-6,106, UP, 15,87,15,94,10,94,10,100);
-    for (int i = 0; i < 4; ++i) {
-        int d = i*4;
-        line(133+d, y+71+d, 133+d, y+77+d, FINE,INK);
-        line(187-d, y+71+d, 187-d, y+77+d, FINE,INK);
-    }
-    /* Crown and temple edges, with short cuts in the hair. */
+    PATH(160,y,BLUE,BOLD, -32,94,-62,94,-62,64,-32,64, UP, 32,94,62,94,62,64,32,64,
+         UP, -32,76,-32,118,32,118,32,76,
+         UP, -16,64,-16,71,-8,71,-8,77,8,77,8,71,16,71,16,64);
+    PATH(160,y,GOLD,MEDIUM, -62,95,-62,118, UP, 62,95,62,118);
     PATH(160,y,BLUE,BOLD, -32,24,-32,0,32,0,32,24);
-    PATH(160,y,COPPER,MEDIUM, -32,24,-25,24,-25,15,-9,15,-9,18,6,18,6,15,25,15,25,24,32,24);
-    PATH(160,y,INK,FINE, -28,19,-28,4,-12,4, UP, 0,4,27,4,27,11, UP, -17,4,-17,10,-10,10);
-    for (int i = 0; i < 4; i++) line(171+4*i,y+7,171+4*i,y+12,FINE,COPPER);
-    PATH(160,y,GOLD,MEDIUM, -32,24,-32,62,-17,62, UP, 32,24,32,62,17,62,
-         UP, -7,39,-7,45,7,45,7,39, UP, -8,51,8,51);
-    PATH(160,y,COPPER,MEDIUM, -16,62,-16,46,-8,46,-8,50, UP, 16,62,16,46,8,46,8,50,
-         UP, -28,28,-10,28, UP, 10,28,28,28, UP, -3,41,5,41);
-    PATH(160,y,BLUE,MEDIUM, -18,62,-18,64,18,64,18,62, UP, -25,44,-25,49,-20,49, UP, 25,44,25,49,20,49);
-    for (int i = -3; i <= 3; ++i) line(160+i*4, y+55, 160+i*4, y+60,FINE,COPPER);
+    PATH(160,y,COPPER,MEDIUM, -32,24,-24,24,-24,16,24,16,24,24,32,24);
+    PATH(160,y,GOLD,MEDIUM, -32,24,-32,64,32,64,32,24, UP, -8,40,-8,46,8,46,8,40);
+    PATH(160,y,COPPER,MEDIUM, -16,64,-16,48,-8,48,-8,54,8,54,8,48,16,48,16,64);
     int iris = mix(BLUE,WHITE,blue);
     for (int s = -1; s <= 1; s += 2) {
         int x = 160 + s*16;
         fill(x-8,y+32,16,7,WHITE);
         fill(x-4-s*4,y+32,8,7,iris);
-        fill(x-2-s*4,y+34,4,5,mix(0x193b9b,WHITE,blue));
     }
     if (blue > 100) {
-        int cut = (blue - 96) / 8;
+        int cut = (blue - 92) / 8;
         int r = (clock_ms / 95 * 13u) % 9;
-        fill(136-cut,y+34,cut,1,iris); fill(184,y+37,cut/2,1,iris);
+        fill(136-cut,y+34,cut,1,iris); fill(184,y+37,(cut+1)/2,1,iris);
         if (blue > 160) {
             fill(121+r,y+15,12,2,BLACK); fill(116+r,y+14,cut,2,BLUE);
             fill(179,y+46,15,2,BLACK); fill(183+r,y+45,cut,1,WHITE);
-            fill(132+r,y+85,cut*2,3,BLACK); fill(121+r,y+86,cut,1,BLUE);
-        }
-        if (blue > 220) {
-            fill(158+r,y+8,cut,1,WHITE); fill(198-r,y+28,7,1,BLUE);
-            fill(119,y+42,12,1,WHITE); fill(172+r,y+104,cut,2,BLUE);
+            if (blue > 220) {
+                fill(124,y+85,9,3,BLACK); fill(119+r,y+86,cut,2,BLUE);
+            }
         }
     }
 }

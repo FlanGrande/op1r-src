@@ -114,20 +114,23 @@ static void render(void *self, int16_t *out, const int16_t *params)
               + op1_mul16(twin_gain, op1_sin_q(sin, twin >> 19))
               + op1_mul16(second, h2) + op1_mul16(third, op1_sin_q(sin, p * 3))
               + op1_mul16(bell, op1_sin_q(sin, bar >> 19));
-        rng = rng * 1664525u + 1013904223u;
-        if (hiss) {
-            int noise = (int)(rng >> 16) - 32768;
-            air += (noise - air) >> 1;
-            bass += (noise - bass) >> 3;
-            y += op1_mul16(air - bass, hiss);
-        }
         gain += delta;
         y = op1_mul16(y, gain >> 7);
         /* Keep fractional residue in both poles so even the darkest tail
          * can settle to digital silence. */
         a += (y - (a >> 15)) * cutoff;
         b += ((a >> 15) - (b >> 15)) * cutoff;
-        out[n] = op1_sat16(b >> 15);
+        /* The fuse shares the strike, velocity and chime decay, but the
+         * Nether poles only see the pitched signal. */
+        int sample = b >> 15;
+        rng = rng * 1664525u + 1013904223u;
+        if (hiss) {
+            int noise = (int)(rng >> 16) - 32768;
+            air += (noise - air) >> 1;
+            bass += (noise - bass) >> 3;
+            sample += op1_mul16(op1_mul16(air - bass, hiss), gain >> 7);
+        }
+        out[n] = op1_sat16(sample);
         if (!(n & 7)) {
             int audible = op1_mul16(out[n] < 0 ? -out[n] : out[n], OP1_VOICE_ENV[n]);
             if (audible > peak) peak = audible;
