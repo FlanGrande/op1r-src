@@ -837,7 +837,7 @@ void *screens_ctor_hook(void)
 /* CALL @0x019F07D2 (boot: load every screen's SVG + init nodes) */
 extern void paul_boot(void) __attribute__((weak));        /* shelved/paulstretch/paulstretch.c: heap buffers */
 volatile uint32_t scr_load_us[0x44];          /* boot: each stock screen's load (svg + init), us (docs/79) */
-/* lazy stock screens (docs/79): the boot loop leaves every stock screen with an SVG unparsed; it is parsed (svg_load
+/* lazy stock screens (docs/79): the boot loop leaves most stock screens with an SVG unparsed; each is parsed (svg_load
  * + its init, as the stock loop did) when a frame is about to show it, when code looks a node up in it
  * (Screen::find_node hook, lz_guard), or in the background after boot, one per frame. lz_state: 0 none / done,
  * 1 pending, 2 loading. */
@@ -932,7 +932,10 @@ void screens_load_hook(void *table)
         uint32_t **t = (uint32_t **)table;
         for (int i = 0; i < 0x44; i++) {
             uint32_t *o = t[i], c0 = op1_cycles();
-            if (gs_lazy && !o[0] && o[2]) { lz_obj[i] = o; lz_state[i] = 1; continue; }   /* lazy: parsed when needed */
+            /* An octave key can make the popup visible between lz_frame's check and the stock draw loop.
+             * Its update uses the text pointer at 0x01DD973C directly (no find_node guard). Run octave.svg's
+             * stock init at boot so even the first such frame has a text object. */
+            if (gs_lazy && o[3] != 0x01910D7C && !o[0] && o[2]) { lz_obj[i] = o; lz_state[i] = 1; continue; }
             if (!o[0] && o[2]) o[0] = (uint32_t)SVG_LOAD((void *)o[2]);
             const uint8_t *vt = (const uint8_t *)o[3];
             ((void (*)(void *))*(const uint32_t *)(vt + 0x24))((uint8_t *)o + *(const int16_t *)(vt + 0x20));
