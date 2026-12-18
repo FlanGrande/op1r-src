@@ -33,8 +33,8 @@ T1 is entirely visual. Shift stays on the normal engine control path; no alterna
 | Control | Sound | Display |
 |---|---|---|
 | Blue · Herobrine | Stepped phase modulation adds digital harmonics without retuning the note. | Blue irises bleach white, then the portrait breaks into strips. |
-| Green · Creeper | Filtered fuse hiss with scattered sparks. It fades with the pitched sound. | A small figure approaches from the left ridge and peeks over the shoulder. |
-| White · Skeleton | The unison pad gives way to a struck, slightly stretched 4.0625× overtone and decaying fundamental. Velocity affects both touch and level. | The archer appears on the right. The arrow stops eight units short of the head. |
+| Green · Creeper | Filtered fuse hiss with scattered sparks. It fades with the pitched sound. | The Creeper grows smoothly as it approaches from the left ridge. |
+| White · Skeleton | The unison pad gives way to a struck, slightly stretched 4.0625× overtone and decaying fundamental. Velocity affects both touch and level. | The square moon arcs across the Overworld. The arrow turns toward the viewer, growing until its tip is eight units from Steve. |
 | Red · Nether | Two low-pass stages darken the pitched sound. The Creeper hiss bypasses both. | Sky closes into a cavern. Stepped peaks give way to basalt and a fortress, trees to crimson fungi, water to lava. |
 
 Particles, character motion, terrain highlights and drifting scenery follow the instrument signal before FX. Motion stops when the voices go quiet, even if the reverb is still ringing.
