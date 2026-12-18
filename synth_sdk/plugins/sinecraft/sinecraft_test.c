@@ -3,8 +3,8 @@
 #include "sinecraft.h"
 
 enum { MAX = 32767 };
-static const int16_t zero[8] = {0}, xylo[8] = {0, 0, MAX}, fuse[8] = {0, MAX},
-    glitch[8] = {MAX}, wall[8] = {MAX, 0, 0, MAX}, all[8] = {MAX, MAX, MAX, MAX};
+static const int16_t zero[8] = {0}, chime[8] = {0, 0, MAX}, fuse[8] = {0, MAX},
+    glitch[8] = {MAX}, nether[8] = {0, 0, 0, MAX}, all[8] = {MAX, MAX, MAX, MAX};
 
 static void note(int slot, int midi, int vel, const int16_t *k)
 {
@@ -43,9 +43,8 @@ static Sound hit(const int16_t *k, int velocity)
 enum { WINDOW = 16 * OP1_BLOCK, TAIL_BLOCK = 220 };
 typedef struct { int16_t onset[WINDOW], body[WINDOW], tail[WINDOW]; } Note;
 
-static void capture(Note *take, int white, int velocity)
+static void capture(Note *take, const int16_t *k, int velocity)
 {
-    int16_t k[8] = {0, 0, white};
     note(0, 72, velocity, k);
     int16_t *windows[] = {take->onset, take->body, take->tail};
     const int skip[] = {0, 64, TAIL_BLOCK - 96};
@@ -57,9 +56,9 @@ static void capture(Note *take, int white, int velocity)
 }
 
 /* Hann-windowed projection at a particular multiple of the played pitch. */
-static double mode(const int16_t *x, double ratio)
+static double partial(const int16_t *x, int midi, double ratio)
 {
-    double step = 2 * M_PI * pt_inc(72, OP1_VOICE_RATE) / 4294967296.0 * ratio;
+    double step = 2 * M_PI * pt_inc(midi, OP1_VOICE_RATE) / 4294967296.0 * ratio;
     double re = 0, im = 0;
     for (int n = 0; n < WINDOW; n++) {
         double y = x[n] * (1 - cos(2 * M_PI * n / WINDOW));
@@ -69,50 +68,92 @@ static double mode(const int16_t *x, double ratio)
     return 2 * hypot(re, im) / WINDOW;
 }
 
-static void check_blend(const int16_t *x, const int16_t *pad, const int16_t *wood, double mix)
+static double mode(const int16_t *x, double ratio) { return partial(x, 72, ratio); }
+
+/* In the low register, the octave can be stronger than the fundamental.
+ * In the treble it recedes as the hammer settles, without fading the key. */
+static void register_checks(void)
+{
+    int16_t x[WINDOW];
+    const int keys[] = {42, 60, 66, 69};
+    for (int i = 0; i < 4; ++i) {
+        int midi = keys[i];
+        note(0, midi, 127, zero);
+        play(0, zero, 12);
+        for (int n = 0; n < WINDOW; n += OP1_BLOCK)
+            ENGINE_sinecraft.render(OP1_VOICE(0), x + n, zero);
+        double early = partial(x, midi, 2) / partial(x, midi, 1);
+        play(0, zero, 180);
+        for (int n = 0; n < WINDOW; n += OP1_BLOCK)
+            ENGINE_sinecraft.render(OP1_VOICE(0), x + n, zero);
+        double held = partial(x, midi, 2) / partial(x, midi, 1);
+        if (midi == 42) CHECK(held > 1.2, "bass octave too weak: %.2f", held);
+        if (midi == 60) CHECK(held > .3 && held < .6, "middle C octave: %.2f", held);
+        if (midi >= 66) CHECK(held < .16 && early > 1.4 * held, "hammer %.2f -> %.2f", early, held);
+    }
+}
+
+static void check_blend(const int16_t *x, const int16_t *a, const int16_t *b, double mix)
 {
     double err = 0, power = 0;
     for (int n = 0; n < WINDOW; ++n) {
-        double ref = pad[n] + (wood[n] - pad[n]) * mix;
+        double ref = a[n] + (b[n] - a[n]) * mix;
         double d = x[n] - ref;
         err += d * d;
         power += ref * ref;
     }
     /* The overall level ramps per sample; spectral weights update per block. */
-    CHECK(err < .0004 * power, "white %.2f: %.1f%% RMS crossfade error", mix, 100 * sqrt(err / power));
+    CHECK(err < .0004 * power, "mix %.2f: %.1f%% RMS crossfade error", mix, 100 * sqrt(err / power));
 }
 
 static void morph_checks(void)
 {
-    Note pad, wood, other;
-    capture(&pad, 0, 127);
-    capture(&wood, MAX, 127);
-    capture(&other, MAX, 40);
-    double onset = mode(wood.onset, 1), body = mode(wood.body, 1), tail = mode(wood.tail, 1);
-    double strike = mode(wood.onset, 6.375);
-    CHECK(onset > 2 * mode(pad.onset, 1), "slow xylophone attack");
-    CHECK(strike > .15 * onset && mode(wood.onset, 10.5) > .05 * onset &&
-          mode(wood.body, 6.375) + mode(wood.body, 10.5) < .02 * strike, "missing or sustained impact");
-    CHECK(strike / onset > 2 * mode(other.onset, 6.375) / mode(other.onset, 1),
-          "harder hit should excite more upper modes");
-    CHECK(mode(wood.onset, 3) > .3 * onset && mode(wood.body, 3) > .1 * body &&
-          mode(wood.tail, 3) < .05 * tail && tail > 800, "expected a twelfth fading to the bar's root");
-    CHECK(mode(wood.body, 2) + mode(wood.body, 2.375) + mode(wood.body, 4.0625) < .01 * body,
-          "pad or metallic bell overtones at full white");
-    for (int i = 1; i < 4; ++i) {
-        capture(&other, MAX * i / 4, 127);
-        check_blend(other.onset, pad.onset, wood.onset, i * .25);
-        check_blend(other.body, pad.body, wood.body, i * .25);
-        check_blend(other.tail, pad.tail, wood.tail, i * .25);
+    Note piano, bell, synth, other;
+    capture(&piano, zero, 127);
+    capture(&bell, chime, 127);
+    capture(&synth, nether, 127);
+    capture(&other, chime, 40);
+    CHECK(mode(piano.tail, 1) > .9 * mode(piano.body, 1) && mode(piano.body, 5) < 100,
+          "expected sustained, soft treble strings");
+    double strike = mode(bell.onset, 6.57);
+    CHECK(strike > .12 * mode(bell.onset, 1) && mode(bell.tail, 6.57) < .06 * strike &&
+          mode(bell.tail, 1) > 5500 && mode(bell.body, 2) < .03 * mode(bell.body, 1),
+          "chime needs a short upper mode and ringing root");
+    CHECK(strike / mode(bell.onset, 1) > 1.5 * mode(other.onset, 6.57) / mode(other.onset, 1),
+          "harder chime hit should excite more upper modes");
+    CHECK(mode(synth.onset, 1) < .65 * mode(synth.tail, 1) && mode(synth.body, 2) > 7500 &&
+          mode(synth.body, 2) > 1.3 * mode(synth.tail, 2), "Nether needs a swell and beating octave");
+    for (int knob = 2; knob <= 3; ++knob) {
+        const Note *end = knob == 2 ? &bell : &synth;
+        for (int i = 1; i < 4; ++i) {
+            int16_t k[8] = {0};
+            k[knob] = MAX * i / 4;
+            capture(&other, k, 127);
+            check_blend(other.onset, piano.onset, end->onset, i * .25);
+            check_blend(other.body, piano.body, end->body, i * .25);
+            check_blend(other.tail, piano.tail, end->tail, i * .25);
+        }
+    }
+    /* The two endpoints must coexist even through full phase bend/crush. */
+    for (int blue = 0; blue <= MAX; blue += MAX) {
+        int16_t k[8] = {blue, 0, MAX, MAX};
+        capture(&other, k, 127);
+        CHECK(mode(other.onset, 6.57) > .3 * strike, "blue %d buried chime strike", blue);
+        CHECK(mode(other.body, 2) > 3500 && mode(other.tail, 2) > 2200, "blue %d buried synth octave", blue);
+        if (!blue) {
+            check_blend(other.onset, bell.onset, synth.onset, .5);
+            check_blend(other.body, bell.body, synth.body, .5);
+            check_blend(other.tail, bell.tail, synth.tail, .5);
+        }
     }
     /* After the knob settles, a held note must reach the same age and phase
-     * as one that started on the xylophone setting. */
-    note(0, 72, 127, zero);
-    play(0, zero, TAIL_BLOCK - 100);
-    play(0, xylo, 100);
+     * as one that started on the chime setting. */
+    note(0, 72, 127, nether);
+    play(0, nether, TAIL_BLOCK - 100);
+    play(0, chime, 100);
     for (int n = 0; n < WINDOW; n += OP1_BLOCK)
-        ENGINE_sinecraft.render(OP1_VOICE(0), other.tail + n, xylo);
-    CHECK(!memcmp(other.tail, wood.tail, sizeof wood.tail), "white reset strike or phase");
+        ENGINE_sinecraft.render(OP1_VOICE(0), other.tail + n, chime);
+    CHECK(!memcmp(other.tail, bell.tail, sizeof bell.tail), "white reset strike or phase");
 }
 
 /* Hold every oscillator at its zero crossing to measure only the fuse.
@@ -139,27 +180,31 @@ static void fuse_check(void)
 
 static void sound_checks(void)
 {
-    Sound pad = hit(zero, 127);
-    CHECK(pad.rms > 4000 && pad.rms < 14000, "unexpected pad level");
+    Sound piano = hit(zero, 127);
+    CHECK(piano.rms > 4000 && piano.rms < 14000, "unexpected piano level");
     play(0, zero, 3400);
-    CHECK(play(0, zero, 60).rms > pad.rms * 0.36, "pad lost its sustain");
-    play(0, xylo, 120);
-    CHECK(play(0, xylo, 60).rms < 20, "white retriggered old note");
+    CHECK(play(0, zero, 60).rms > piano.rms * .8, "piano lost its sustain");
+    play(0, chime, 120);
+    CHECK(play(0, chime, 60).rms < 20, "white retriggered old note");
     Sound soft = hit(zero, 40);
-    CHECK(soft.rms < pad.rms * 0.5 && soft.edge / soft.rms < pad.edge / pad.rms, "velocity gain or touch missing");
-    Sound wood = hit(xylo, 127);
-    play(0, xylo, 285);
-    double drop = 20 * log10(play(0, xylo, 60).rms / wood.rms);
-    CHECK(drop < -27 && drop > -33, "C5 decay: %.2f dB per half second", drop);
-    Sound crunch = hit(glitch, 127);
-    CHECK(crunch.edge / crunch.rms > 5 * pad.edge / pad.rms, "blue missing digital crunch");
-    CHECK(hit(fuse, 127).edge > pad.edge * 2, "no hiss");
-    Sound dark = hit(wall, 127);
-    CHECK(dark.rms > 1000 && dark.edge < pad.edge * 1.5, "Nether should preserve body, soften harmonics");
+    CHECK(soft.rms < piano.rms * .5 && soft.edge / soft.rms < piano.edge / piano.rms, "velocity gain or touch missing");
+    Sound bell = hit(chime, 127);
+    play(0, chime, 285);
+    double drop = 20 * log10(play(0, chime, 60).rms / bell.rms);
+    CHECK(drop < -8 && drop > -11, "C5 decay: %.2f dB per half second", drop);
+    for (int w = 0; w <= MAX; w += MAX) for (int r = 0; r <= MAX; r += MAX) {
+        int16_t k[8] = {MAX, 0, w, r};
+        Sound crunch = hit(k, 127);
+        CHECK(crunch.edge / crunch.rms > 5 * piano.edge / piano.rms, "blue missing at white %d red %d", w, r);
+    }
+    CHECK(hit(fuse, 127).edge > piano.edge * 2, "no hiss");
     fuse_check();
-    hit(all, 127);
-    play(0, all, 1050);
-    CHECK(play(0, all, 60).rms < 2, "hiss outlived bar");
+    const int16_t noisy_chime[8] = {MAX, MAX, MAX, 0};
+    hit(noisy_chime, 127);
+    play(0, noisy_chime, 2800);
+    CHECK(play(0, noisy_chime, 60).rms < 2, "hiss outlived chime");
+    play(0, all, 120);
+    CHECK(play(0, all, 60).rms > 2500, "red failed to bring back held synth");
     for (int m = 0; m < 16; m++) {
         int16_t k[8] = {0};
         for (int i = 0; i < 4; i++) k[i] = m & (1 << i) ? MAX : 0;
@@ -172,12 +217,12 @@ static void sound_checks(void)
 
 /* Replay one uninterrupted voice through the silent tail, then reopen it
  * during a glide. Include green after long intervals of muted noise. A stale
- * phase, noise seed or filter history changes the first samples on return. */
+ * phase or noise seed changes the first samples on return. */
 static void transition_check(void)
 {
     static const struct { int blocks; int16_t k[8]; } steps[] = {
         {96, {0}}, {180, {14000, 0, 12000, MAX}}, {180, {MAX, MAX, MAX, 0}},
-        {4000, {0, 0, MAX, MAX}}, {120, {0, MAX, 0, 0}}, {240, {MAX, 0, 24000, MAX}}
+        {4000, {0, 0, MAX, 0}}, {120, {0, MAX, 0, 0}}, {240, {MAX, 0, 24000, MAX}}
     };
     uint32_t hash = 2166136261u;
     int16_t out[OP1_BLOCK];
@@ -189,7 +234,7 @@ static void transition_check(void)
             for (int n = 0; n < OP1_BLOCK; ++n) hash = (hash ^ (uint16_t)out[n]) * 16777619u;
         }
     }
-    CHECK(hash == 0x6586db88u, "xylophone transition audio changed: %08x", hash);
+    CHECK(hash == 0x6f3772c8u, "timbre transition audio changed: %08x", hash);
 }
 
 static void frame(const int16_t *k, const char *label, int preview)
@@ -203,13 +248,13 @@ static void frame(const int16_t *k, const char *label, int preview)
 static void screen_checks(int preview)
 {
     const int16_t halfway[8] = {12000, 14000, 17000, 15500};
-    const int16_t dusk[8] = {0, 0, 0, 8000}, nether[8] = {0, 0, 0, MAX};
+    const int16_t dusk[8] = {0, 0, 0, 8000};
     SCREEN_sinecraft.init(0);
-    frame(zero, "Overworld / clean pad", preview);
+    frame(zero, "Overworld / piano", preview);
     int calm = pt_nlines;
     frame(fuse, "Creeper / fuse", preview);
     CHECK(pt_nlines > calm, "Creeper missing");
-    frame(xylo, "Skeleton / xylophone", preview);
+    frame(chime, "Skeleton / chime", preview);
     CHECK(pt_nlines > calm, "Skeleton missing");
     frame(glitch, "Herobrine / phase", preview);
     frame(dusk, "Cavern / first quarter", preview);
@@ -261,6 +306,7 @@ int main(int argc, char **argv)
 {
     pt_init();
     sound_checks();
+    register_checks();
     morph_checks();
     transition_check();
     screen_checks(argc > 1 && !strcmp(argv[1], "render"));

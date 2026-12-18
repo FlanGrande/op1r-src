@@ -12,4 +12,10 @@ docker run --rm --network=none -u "$(id -u):$(id -g)" -v "$PWD:/work" \
     $cc -Wl,-Ttext,0x20000 "$src/tests/bfin_check.c" "$dst/ref.o" \
         "$src/sinecraft.c" "$src/sinecraft_dsp.S" -lgcc -o "$dst/check.elf"
     '
-"${BFIN_RUN:-bfin-elf-run}" --model=bf524 --memory-region=0xff800000,0x10000 build/sinecraft-check/check.elf
+# Some simulators return success even on the ABORT pseudo-instruction.
+report=$("${BFIN_RUN:-bfin-elf-run}" --model=bf524 --memory-region=0xff800000,0x10000 build/sinecraft-check/check.elf)
+printf '%s\n' "$report"
+case "$report" in
+    *'OK: audio, voice state, meter and guards') ;;
+    *) exit 1 ;;
+esac

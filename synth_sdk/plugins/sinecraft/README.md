@@ -1,6 +1,8 @@
 # sinecraft · Flan
 
-Six-voice felt pad and xylophone for the original OP-1 running op1r 84. Start with all four knobs at zero. Play the same chord at zero, half and full white to hear the attack sharpen and the sustain disappear. Turn white while holding a chord: only new notes get a fresh mallet strike.
+Six-voice piano, chime and synth for the original OP-1 running op1r 84. Start with all four knobs at zero. The piano's hammer softens into a sustained string tone. Set the volume decay and release on T2.
+
+White brings in a chime; red brings in a slowly swelling synth. With both at maximum, each gets half the mix: a chime strike over a sustained synth. Try the same blend with blue all the way up. Turning white on a held chord follows the age of the notes; only new notes get a fresh strike.
 
 ## Play on Linux
 
@@ -9,15 +11,15 @@ From `synth_sdk/`, run `make -C plugins/sinecraft/demo run`. This builds and lau
 - Play the labeled piano keys with the mouse or computer keyboard. `Z` starts the low octave, `Q` the high octave. `←` / `→` transpose. Hold Space for sustain.
 - Drag knobs up or right, or scroll over them. Hold Shift for small changes. Double-click to return one knob to zero.
 - Enter toggles the four-bar loop. Play over it, change patches, or turn knobs during playback. Esc stops the loop and releases all keys.
-- F1–F5 recall the demo's quick patches. Use these approximate percentages to dial them in on the OP-1:
+- F1–F5 isolate the starting sound and each knob. Values are percentages:
 
 | Patch | Blue | Green | White | Red |
 |---|---:|---:|---:|---:|
-| F1 Spawn | 0 | 0 | 0 | 0 |
-| F2 Xylo | 0 | 0 | 100 | 0 |
-| F3 Fuse | 0 | 79 | 13 | 5 |
-| F4 Glitch | 92 | 0 | 36 | 7 |
-| F5 Nether | 72 | 93 | 73 | 100 |
+| F1 Piano | 0 | 0 | 0 | 0 |
+| F2 Chime | 0 | 0 | 100 | 0 |
+| F3 Fuse | 0 | 100 | 0 | 0 |
+| F4 Glitch | 100 | 0 | 0 | 0 |
+| F5 Nether | 0 | 0 | 0 | 100 |
 
 The demo runs the plugin's actual C voice and drawing callbacks. Cairo renders the OP-1 line commands at 2×. The desktop host supplies a six-voice allocator, short attack, full sustain, exponential release and 2:1 downsampling. The OP-1 supplies its own T2 envelope, mixer and effects, so loudness, tails and raster edges can differ.
 
@@ -34,10 +36,12 @@ T1 is entirely visual. Shift stays on the normal engine control path; no alterna
 |---|---|---|
 | Blue · Herobrine | Stepped phase modulation adds digital harmonics. Past halfway the steps get coarser and the sound blends into 4-bit crunch. | Blue irises bleach white, then the portrait breaks into strips. |
 | Green · Creeper | Filtered fuse hiss with scattered sparks. It fades with the pitched sound. | The Creeper grows smoothly as it approaches from the left ridge. |
-| White · Skeleton | Crossfades from the felt pad to a wooden xylophone. Harder hits bring out a brief knock. The 3× overtone fades faster than the root. At full white the bar dies away even with the key held. | The square moon arcs across the Overworld. The arrow grows as it flies straight from the bow, stopping eight units short of Steve. |
-| Red · Nether | Two low-pass stages darken the pitched sound. The Creeper hiss bypasses both. | Sky closes into a cavern. Stepped peaks give way to basalt and a fortress, trees to crimson fungi, water to lava. |
+| White · Skeleton | A velocity-sensitive mallet strike with a brief 6.57× overtone and a clear, ringing tail. Higher notes decay faster. | The square moon arcs across the Overworld. The arrow grows as it flies straight from the bow, stopping eight units short of Steve. |
+| Red · Nether | A sustained synth with a soft onset, three close pitches around the root and two around the octave. Their beating gives the sound movement. | Sky closes into a cavern. Stepped peaks give way to basalt and a fortress, trees to crimson fungi, water to lava. |
 
 Particles, character motion, terrain highlights and drifting scenery follow the instrument signal before FX. Motion stops when the voices go quiet, even if the reverb is still ringing.
+
+The piano interpolates between register-specific attack and sustain spectra. The bass has strong upper strings; the treble is much closer to a single tone. Try playing the same key in several octaves. Use a short T2 attack to hear the hammer or mallet, and adjust T2 decay and sustain for the desired piano tail.
 
 ## Build and check
 
@@ -79,6 +83,6 @@ From `synth_sdk/`, with the Docker toolchain above and GNU's Blackfin simulator 
 BFIN_RUN=/path/to/bfin-elf-run sh plugins/sinecraft/tests/check_bfin.sh
 ```
 
-This runs a standalone test ELF in the simulator. It compares audio samples, voice scratch, meter and buffer guards across the two builds, including pitch changes, retriggers and a bar returning from silence. Timing rows 0–5 are Spawn, Xylo, Fuse, Glitch, Nether and all knobs at maximum. Each reports mean simulated render cycles for six voices during the strike (blocks 20–59) and after the impact has faded (blocks 200–239). These numbers exclude the rest of the firmware and are not hardware CPU measurements.
+This runs a standalone test ELF in the simulator. It compares audio samples, voice scratch, meter and buffer guards across the two builds, including pitch changes, retriggers and a voice returning from silence. Timing rows 0–4 follow F1–F5. Row 5 has all knobs at maximum; row 6 mixes all three timbres with full blue and green. Each reports mean simulated render cycles for six voices early in the note (blocks 20–59) and later (blocks 200–239). These numbers exclude the rest of the firmware and are not hardware CPU measurements.
 
 Code: GPL-3.0-or-later with the OP-1 firmware permission (see repository LICENSE and NOTICE). The instrument synthesizes its sound procedurally. It does not require recordings or external textures.

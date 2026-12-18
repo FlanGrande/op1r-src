@@ -70,7 +70,11 @@ static void compare(int b, int v, const int16_t *k, int velocity, unsigned times
         for (unsigned i = 1; i < OP1_VOICE_SIZE/4; ++i) saved[pass][v][i] = voice[i];
     }
     for (int n = offset; n < OP1_BLOCK + offset; ++n)
-        if (samples[0][n] != samples[1][n]) fail("audio", b, v, n-offset);
+        if (samples[0][n] != samples[1][n]) {
+            print("C / native (offset binary) "); number(samples[0][n]+32768);
+            print(" / "); number(samples[1][n]+32768); print("\n");
+            fail("audio", b, v, n-offset);
+        }
     for (unsigned i = 1; i < OP1_VOICE_SIZE/4; ++i)
         if (saved[0][v][i] != saved[1][v][i]) fail("voice", b, v, i);
     if (ref_meter[v] != sc_meter[v]) fail("meter", b, v, 0);
@@ -90,15 +94,15 @@ void check(void)
     int32_t *inc = (int32_t *)OP1_PITCH_INC;
     int16_t *env = (int16_t *)OP1_VOICE_ENV;
     static const int16_t presets[][8] = {
-        {0}, {0,0,32767}, {0,25800,4300,1600}, {30100,0,11700,2300},
-        {23600,30500,24000,32767}, {32767,32767,32767,32767}
+        {0}, {0,0,32767}, {0,32767}, {32767}, {0,0,0,32767},
+        {32767,32767,32767,32767}, {32767,32767,16000,24000}
     };
     static const int pitch[] = {6384000,9544000,12740000,16052000,19089000,25490000};
     print("Six voices, mean render cycles/block (C / native): early, ringing\n");
     for (unsigned p = 0; p < sizeof presets / sizeof *presets; p++) {
         unsigned times[2] = {0};
         number(p); print(": ");
-        /* Include the steady bar loop after the impact dies away. */
+        /* Include the sustained and ringing paths after the attack. */
         for (int b = 0; b < 240; ++b) {
             if (b == 20 || b == 200) times[0] = times[1] = 0;
             for (int v = 0; v < OP1_VOICES; ++v) {
@@ -130,7 +134,7 @@ void check(void)
     /* Fully decayed bar, then reopen the same voice on a moving pitch. */
     for (int b = 0; b < 4320; ++b) {
         for (int i = 0; i < OP1_BLOCK; ++i) inc[i] = 25490000 + b*128+i;
-        compare(b, 0, presets[b < 4200 ? 5 : 0], b ? 0 : 127, ignored);
+        compare(b, 0, presets[b < 4200 ? 1 : 0], b ? 0 : 127, ignored);
     }
     print("OK: audio, voice state, meter and guards\n");
 }

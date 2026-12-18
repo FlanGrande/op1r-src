@@ -55,10 +55,10 @@
     W[I1++] = R2.L;
 .endm
 
-/* R7 detuned phase, R6 /16 phase, R5 bar|twin, R4 mallet|knock. Keep both
- * phases current across changes to white, including per-sample glide.
- * On a steady block R0/R1 are the two constant phase increments. With no
- * twin to hear, advance it once and use R7/R0 for the bar instead. */
+/* R7 detuned phase, R6 sub phase, R5 fourth|twin, R4 bar|fifth. Keep both
+ * phases current across timbre changes, including per-sample glide.
+ * On a steady block R0/R1 are the two constant phase increments. With just
+ * the chime sounding, advance the twin once and use R7/R0 for the bar. */
 .macro PARTIALS modes, steady, solo=0
 .if \solo
     R0 <<= 7;
@@ -68,7 +68,7 @@
     R0 = R7;
     R7 *= R6;
     R0 *= R1;
-    R5 >>= 16;
+    R5 = R4 >> 16;
 .endif
     P0 = 128;
     LSETUP (.Lmix_b\@, .Lmix_e\@) LC0 = P0;
@@ -86,48 +86,41 @@
 .else
     R0 = [I0++];
 .if \modes >= 2
-    R1 = R0 >> 11;
+    R1 = R0 >> SC_SUB_SHIFT;
 .else
-    R1 = R0 >> 11 || R2.L = W[I1++] || NOP;
+    R1 = R0 >> SC_SUB_SHIFT || R2.L = W[I1++] || NOP;
 .endif
+    R6 = R6 + R1 (NS);
     R1 = R1 + R0;
     R7 = R7 + R1 (NS);
     R1 = R7 >> 19;
     P1 = R1;
-    R1 = R0 >> 4;
     P1 = P4 + (P1 << 1);
-    R6 = R6 + R1 (NS);
 .endif
 .if \modes && !\solo
     /* Unsigned low 32 bits of each product, then top 13 bits. */
-    R3 = SC_BAR;
+    R3 = SC_FOURTH;
     R3 *= R6;
     R3 >>= 19;
     P2 = R3;
     P2 = P4 + (P2 << 1);
 .endif
 .if \modes >= 2
-    R2 = SC_KNOCK;
+    R2 = SC_FIFTH;
     R2 *= R6;
     R2 = R2 >> 19 || R3.L = W[P1] || NOP;
-.if !\solo
     R3.H = W[P2];
-.endif
     P0 = R2;
     P0 = P4 + (P0 << 1);
 .if \modes == 3
-    R2 = SC_MALLET;
+    R2 = SC_BAR;
     R2 *= R6;
     R2 >>= 19;
     P1 = R2;
     P1 = P4 + (P1 << 1);
 .endif
-.if \solo
-    R3.L = R3.L * R5.L (T) || R2.L = W[P0] || NOP;
-.else
     R3.H = R3.H * R5.H, R3.L = R3.L * R5.L (T);
     R3.L = R3.L + R3.H (NS) || R2.L = W[P0] || NOP;
-.endif
 .if \modes == 3
     R2.H = W[P1];
     R2.H = R2.H * R4.H, R2.L = R2.L * R4.L (T);
@@ -150,10 +143,47 @@
     W[I2++] = R2.L;
 .endm
 
-/* R7 gain Q22, R6 delta, R5/R4 pole residues, R3 cutoff, R2 -crush.
- * The signed low 12 bits are y - crushed. Filter differences do not
- * necessarily fit int16, hence the full-width products in the two poles. */
-.macro SHAPE crush, filter
+/* Optional string and synth pairs. R7 retains the block's starting /512
+ * phase for both passes. Use the pitch vector even on a one-sample glide. */
+.macro PAIR a, b
+    CC = R5 == 0;
+    IF CC JUMP .Lskip_pair\@;
+    R0 = [SP];
+    I1 = R0;
+    I2 = R0;
+    R0 = [P5 + 4];
+    I0 = R0;
+    R6 = R7;
+    R3 = \a;
+    R4 = \b;
+    P0 = 128;
+    LSETUP (.Lpair_b\@, .Lpair_e\@) LC0 = P0;
+.Lpair_b\@:
+    R0 = [I0++];
+    R0 = R0 >> SC_SUB_SHIFT || R2.L = W[I1++] || NOP;
+    R6 = R6 + R0 (NS);
+    R0 = R6;
+    R1 = R6;
+    R0 *= R3;
+    R1 *= R4;
+    R0 >>= 19;
+    P1 = R0;
+    R1 >>= 19;
+    P2 = R1;
+    P1 = P4 + (P1 << 1);
+    P2 = P4 + (P2 << 1);
+    R0.L = W[P1];
+    R0.H = W[P2];
+    R0.H = R0.H * R5.H, R0.L = R0.L * R5.L (T);
+    R0.L = R0.L + R0.H (NS);
+    R0.L = R0.L + R2.L (NS);
+.Lpair_e\@:
+    W[I2++] = R0.L;
+.Lskip_pair\@:
+.endm
+
+/* R7 gain Q22, R6 delta, R2 -crush. Signed low 12 bits are y - crushed. */
+.macro SHAPE crush
     P0 = 128;
     LSETUP (.Lshape_b\@, .Lshape_e\@) LC0 = P0;
 .Lshape_b\@:
@@ -166,19 +196,6 @@
 .endif
     R1 = R7 >>> 7;
     R0.L = R0.L * R1.L (T);
-.if \filter
-    R0 = R0.L (X);
-    R1 = R5 >>> 15;
-    R0 = R0 - R1;
-    R0 *= R3;
-    R5 = R5 + R0 (NS);
-    R0 = R5 >>> 15;
-    R1 = R4 >>> 15;
-    R0 = R0 - R1;
-    R0 *= R3;
-    R4 = R4 + R0 (NS);
-    R0 = R4 >>> 15;
-.endif
 .Lshape_e\@:
     W[I2++] = R0.L;
 .endm
@@ -207,7 +224,7 @@ _sc_tone:
     I0 = R0;
     P3 = [P5 + 8];
     R5 = [P5 + 12];
-    R6 = [P5 + 40];
+    R6 = [P5 + 36];
     R4 = 8191;
     CC = P3 == 0;
     IF !CC JUMP .Lbent;
@@ -216,7 +233,7 @@ _sc_tone:
     CARRIER 0
     JUMP .Lmix;
 .Lpure:
-    /* Full white, blue off: the second and third gains are both zero. */
+    /* No upper harmonics in the carrier, e.g. the chime tail. */
     P0 = 128;
     LSETUP (.Lpure_b, .Lpure_e) LC0 = P0;
 .Lpure_b:
@@ -259,112 +276,79 @@ _sc_tone:
     R1 = MIN(R1,R2);
     CC = R0 == R1;
     IF !CC JUMP .Lglide;
-    R1 = R0 >> 4;
-    R2 = R0 >> 11;
-    R0 = R0 + R2;
+    R1 = R0 >> SC_SUB_SHIFT;
+    R0 = R0 + R1;
     CC = R4 == 0;
     IF CC JUMP .Llow;
-    R3 = R5.L (Z);
+    R3 = R4.L (Z);
+    R3 = R3 | R5;
     CC = R3 == 0;
     IF CC JUMP .Lsolo;
     R3 = R4 >> 16;
     CC = R3 == 0;
-    IF !CC JUMP .Lmallet;
+    IF !CC JUMP .Lchime;
     PARTIALS 2, 1
     JUMP .Lshape;
-.Lmallet:
+.Lchime:
     PARTIALS 3, 1
     JUMP .Lshape;
 .Lsolo:
-    R3 = R4 >> 16;
-    CC = R3 == 0;
-    IF !CC JUMP .Lstrike;
-    PARTIALS 2, 1, 1
-    JUMP .Lsave_sub;
-.Lstrike:
-    PARTIALS 3, 1, 1
+    PARTIALS 0, 1, 1
     JUMP .Lsave_sub;
 .Llow:
     R3 = R5 >> 16;
     CC = R3 == 0;
-    IF !CC JUMP .Lbar;
+    IF !CC JUMP .Lfourth;
     PARTIALS 0, 1
     JUMP .Lshape;
-.Lbar:
-    /* After mallet contact the bar rings alone at full white. */
-    R3 = R5.L (Z);
-    CC = R3 == 0;
-    IF CC JUMP .Lsolo_bar;
+.Lfourth:
     PARTIALS 1, 1
     JUMP .Lshape;
-.Lsolo_bar:
-    PARTIALS 1, 1, 1
-    JUMP .Lsave_sub;
 .Lglide:
     R0 = [P5 + 4];
     I0 = R0;
     R0 = R4 >> 16;
     CC = R0 == 0;
-    IF !CC JUMP .Lglide_mallet;
+    IF !CC JUMP .Lglide_chime;
     CC = R4 == 0;
-    IF !CC JUMP .Lglide_knock;
+    IF !CC JUMP .Lglide_fifth;
     R0 = R5 >> 16;
     CC = R0 == 0;
-    IF !CC JUMP .Lglide_bar;
+    IF !CC JUMP .Lglide_fourth;
     PARTIALS 0, 0
     JUMP .Lshape;
-.Lglide_bar:
+.Lglide_fourth:
     PARTIALS 1, 0
     JUMP .Lshape;
-.Lglide_knock:
+.Lglide_fifth:
     PARTIALS 2, 0
     JUMP .Lshape;
-.Lglide_mallet:
+.Lglide_chime:
     PARTIALS 3, 0
 .Lshape:
     [P3 + 8] = R7;
 .Lsave_sub:
+    R7 = [P3 + 12];
     [P3 + 12] = R6;
+    R5 = [P5 + 40];
+    PAIR SC_SIXTH, SC_SEVENTH
+    R5 = [P5 + 44];
+    PAIR SC_LOW_ROOT, SC_LOW_OCTAVE
     R0 = [SP++];
     I1 = R0;
     I2 = R0;
     SP += 4;
     R7 = [P5 + 24];
     R6 = [P5 + 28];
-    R5 = [P3 + 28];
-    R4 = [P3 + 32];
-    R3 = [P5 + 32];
-    R2 = [P5 + 36];
+    R2 = [P5 + 32];
     R2 = -R2;
-    R0 = 32768 (Z);
-    CC = R3 == R0;
-    IF !CC JUMP .Lfilter;
     CC = R2 == 0;
     IF !CC JUMP .Lcrush;
-    SHAPE 0, 0
-    JUMP .Lopen;
+    SHAPE 0
+    JUMP .Ldone;
 .Lcrush:
-    SHAPE 1, 0
-.Lopen:
-    /* At unity, only the integer part changes, including on the last sample. */
-    R0 = R0.L (X);
-    R1 = 32767;
-    R0 <<= 15;
-    R5 = R5 & R1;
-    R4 = R4 & R1;
-    R5 = R5 | R0;
-    R4 = R4 | R0;
-    JUMP .Ldone;
-.Lfilter:
-    CC = R2 == 0;
-    IF !CC JUMP .Lboth;
-    SHAPE 0, 1
-    JUMP .Ldone;
-.Lboth:
-    SHAPE 1, 1
+    SHAPE 1
 .Ldone:
-    [P3 + 28] = R5;
-    [P3 + 32] = R4;
     L2 = [SP++];
     L1 = [SP++];
     L0 = [SP++];

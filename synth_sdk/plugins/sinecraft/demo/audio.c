@@ -11,11 +11,11 @@ _Alignas(4) uint8_t host_voice_mem[6 * 0x24];
 int host_slot;
 int octave = 3, looping, sustain;
 const Patch patches[PATCHES] = {
-    {"Spawn", {0, 0, 0, 0}},
-    {"Xylo", {0, 0, 32767, 0}},
-    {"Fuse", {0, 25800, 4300, 1600}},
-    {"Glitch", {30100, 0, 11700, 2300}},
-    {"Nether", {23600, 30500, 24000, 32767}}
+    {"Piano", {0, 0, 0, 0}},
+    {"Chime", {0, 0, 32767, 0}},
+    {"Fuse", {0, 32767, 0, 0}},
+    {"Glitch", {32767, 0, 0, 0}},
+    {"Nether", {0, 0, 0, 32767}}
 };
 
 typedef struct {

@@ -1,11 +1,11 @@
-/* Sinecraft — felt and struck wood. Copyright (C) 2026 Flan.
+/* Sinecraft — piano, chime and synth. Copyright (C) 2026 Flan.
  * GPL-3.0-or-later with the OP-1 firmware permission (see LICENSE and NOTICE). */
 #include "sinecraft.h"
 
 typedef struct {
     uint32_t reserved;             /* firmware vtable */
     uint32_t phase, twin, sub, rng;
-    int32_t air, bass, pole1, pole2;
+    int32_t air, bass;
 } Voice;
 _Static_assert(sizeof(Voice) <= OP1_VOICE_SIZE, "voice scratch overflow");
 
@@ -14,7 +14,7 @@ _Static_assert(sizeof(Voice) <= OP1_VOICE_SIZE, "voice scratch overflow");
 typedef struct {
     uint32_t seen, breath;
     int32_t knob[4], ring, spark;
-    int attack, mallet, gain;
+    int attack, hammer, mallet, gain;
 } Control;
 static Control controls[OP1_VOICES];
 static volatile uint32_t strikes[OP1_VOICES];
@@ -37,20 +37,21 @@ static int approach(int old, int target)
 #include <stddef.h>
 
 /* Layout shared with sinecraft_dsp.S. Two consecutive 16-bit gains load
- * as one register, low half first. Keep filter coefficients 32-bit: an
- * open filter has coefficient 32768, not a positive signed halfword. */
+ * as one register, low half first. */
 typedef struct {
     const int16_t *sin;
     const int32_t *pitch;
     const int16_t *bend;
-    int16_t second, third, twin, bar, knock, mallet;
-    int32_t gain, delta, cutoff, crush, root;
+    int16_t second, third, twin, fourth, fifth, bar;
+    int32_t gain, delta, crush, root;
+    int16_t sixth, seventh, low_root, low_octave;
 } Tone;
 _Static_assert(OP1_BLOCK == 128 && offsetof(Voice, phase) == 4 &&
-               offsetof(Voice, rng) == 16 && offsetof(Voice, pole2) == 32 &&
+               offsetof(Voice, rng) == 16 && offsetof(Voice, bass) == 24 &&
                offsetof(Tone, second) == 12 && offsetof(Tone, gain) == 24 &&
-               offsetof(Tone, knock) == 20 && offsetof(Tone, crush) == 36 &&
-               offsetof(Tone, root) == 40, "Blackfin block layout");
+               offsetof(Tone, fifth) == 20 && offsetof(Tone, crush) == 32 &&
+               offsetof(Tone, root) == 36 && offsetof(Tone, sixth) == 40 &&
+               offsetof(Tone, low_root) == 44, "Blackfin block layout");
 extern void sc_tone(Voice *, int16_t *, const Tone *);
 extern void sc_hiss(Voice *, int16_t *, int hiss, int gain, int delta);
 
@@ -101,52 +102,40 @@ static inline __attribute__((always_inline)) void carrier(Voice *v, int16_t *out
     v->phase = ph;
 }
 
-/* One free-running /16 phase gives three bar modes without three
- * accumulators. Wrap each product to one cycle BEFORE indexing the table. */
+/* Share a free-running /512 phase between the stretched strings, chime and
+ * synth. Wrap each product to one cycle BEFORE indexing the table. */
 static inline __attribute__((always_inline)) void partials(Voice *v, int16_t *out,
-    const int16_t *sin, int twin_gain, int bar, int knock, int mallet)
+    const int16_t *sin, int twin_gain, int fourth, int fifth, int bar)
 {
     uint32_t twin = v->twin, sub = v->sub;
     /* Even a muted oscillator tracks the exact per-sample glide. */
     for (int n = 0; n < OP1_BLOCK; ++n) {
         uint32_t step = OP1_PITCH_INC[n];
-        twin += step + (step >> 11);
-        sub += step >> 4;
+        twin += step + (step >> SC_SUB_SHIFT);
+        sub += step >> SC_SUB_SHIFT;
         int y = out[n] + op1_mul16(twin_gain, op1_sin_q(sin, twin >> 19));
+        if (fourth) y += op1_mul16(fourth, op1_sin_q(sin, (SC_FOURTH * sub) >> 19));
+        if (fifth) y += op1_mul16(fifth, op1_sin_q(sin, (SC_FIFTH * sub) >> 19));
         if (bar) y += op1_mul16(bar, op1_sin_q(sin, (SC_BAR * sub) >> 19));
-        if (knock) y += op1_mul16(knock, op1_sin_q(sin, (SC_KNOCK * sub) >> 19));
-        if (mallet) y += op1_mul16(mallet, op1_sin_q(sin, (SC_MALLET * sub) >> 19));
         out[n] = y;
     }
     v->twin = twin;
     v->sub = sub;
 }
 
-static void envelope(Voice *v, int16_t *out, int gain, int delta, int cutoff)
+/* Extra pairs replay the same pitch path from the block's starting phase.
+ * No oscillator state to reset or catch up when a knob brings them in. */
+static void pair(uint32_t sub, int16_t *out, const int16_t *sin,
+                 unsigned m, unsigned n, int a, int b)
 {
-    if (cutoff == 32768) {
-        for (int n = 0; n < OP1_BLOCK; ++n) {
-            gain += delta;
-            out[n] = op1_mul16(out[n], gain >> 7);
-        }
-        /* At unity both poles follow the last sample exactly, retaining
-         * their fractional residue for when red is turned back up. */
-        int last = out[OP1_BLOCK-1] * 32768;
-        v->pole1 = last + (v->pole1 & 32767);
-        v->pole2 = last + (v->pole2 & 32767);
-    } else {
-        int a = v->pole1, b = v->pole2;
-        for (int n = 0; n < OP1_BLOCK; ++n) {
-            gain += delta;
-            int y = op1_mul16(out[n], gain >> 7);
-            a += (y - (a >> 15)) * cutoff;
-            b += ((a >> 15) - (b >> 15)) * cutoff;
-            out[n] = b >> 15;
-        }
-        v->pole1 = a;
-        v->pole2 = b;
+    if (!(a | b)) return;
+    for (int i = 0; i < OP1_BLOCK; ++i) {
+        sub += (uint32_t)OP1_PITCH_INC[i] >> SC_SUB_SHIFT;
+        out[i] += op1_mul16(a, op1_sin_q(sin, (m * sub) >> 19))
+                + op1_mul16(b, op1_sin_q(sin, (n * sub) >> 19));
     }
 }
+
 #endif
 
 static void fuse(Voice *v, int16_t *out, int gain, int delta, int hiss)
@@ -186,21 +175,57 @@ static int bandlimit(int gain, int pitch, int limit, int shift)
     return fade >= 32768 ? gain : op1_mul16(gain, fade);
 }
 
-/* Both envelopes are nonnegative, and their sum fits in signed Q15.
+/* All three envelopes are nonnegative, and their sum fits in signed Q15.
  * For mixed blocks the numerator is < 2^30 and the quotient < 32768,
  * so DIVS + 15 DIVQ give the same integer quotient as the reference. */
-static int wood_share(int wood, int strength)
+static int share(int part, int strength)
 {
-    if (!wood) return 0;
-    if (wood == strength) return 32767;
+    if (!part) return 0;
+    if (part == strength) return 32767;
 #ifdef SC_NATIVE
-    int q = wood * 32767 * 2;
+    int q = part * 32767 * 2;
     __asm__("DIVS(%0, %1);\n\t.rept 15\n\tDIVQ(%0, %1);\n\t.endr\n\t"
             "%0 = %0.L (Z);" : "+&d"(q) : "d"(strength) : "ASTAT");
     return q;
 #else
-    return wood * 32767 / strength;
+    return part * 32767 / strength;
 #endif
+}
+
+/* Sweden: relative partial amplitudes from repeated-chord subtraction.
+ * Fit early and settled spectra separately, with loudness normalized out
+ * so T2 can sustain the strings. One row per 2^21 phase steps (~43 Hz).
+ * Smooth between registers, including on glides. */
+typedef struct { int16_t hit[5], held[5]; } Key;
+static const Key keys[] = {
+    /* Hz       attack: fundamental .. fifth        held: fundamental .. fifth */
+    /*  86 */ {{ 4900,8080,5110,5670,2440}, { 3500,8200,4430,6730,2910}},
+    /* 129 */ {{ 7570,5880,5560,4860,2330}, { 7620,4890,7690,3340,2020}},
+    /* 172 */ {{ 9650,5150,4720,3330,1850}, {10140,4210,5310,2360,1390}},
+    /* 215 */ {{10860,4750,3360,1740,1230}, {11370,4090,2410,1900, 860}},
+    /* 258 */ {{11310,4730,2210, 850, 580}, {11200,4870,1620,1970, 780}},
+    /* 301 */ {{11400,4750,1840, 600, 200}, {10900,4860,3270,1520, 950}},
+    /* 345 */ {{11730,4220, 940, 300, 170}, {12430,1140, 600, 190,  80}},
+    /* 388 */ {{12010,3470, 290, 260, 120}, {12430,1320, 140, 260,  40}},
+    /* 431 */ {{12380,1770, 310, 400,  90}, {12470, 590,  90, 160,  80}},
+    /* 474 */ {{12400,1630, 370, 190,  60}, {12330,1450, 390,  80,  40}},
+    /* 517 */ {{12400,1530, 360, 180,  60}, {12400,1330, 220,  80,  40}}
+};
+
+static void strings(int *out, int pitch, int hammer, int touch)
+{
+    int index = (pitch >> 6) - 2*32768;
+    int end = (sizeof keys / sizeof *keys - 1) * 32768;
+    if (index < 0) index = 0;
+    if (index >= end) index = end-1;
+    const Key *k = keys + (index >> 15);
+    int frac = index & 32767;
+    for (int i = 0; i < 5; ++i) {
+        int hit = k[0].hit[i] + op1_mul16(frac, k[1].hit[i] - k[0].hit[i]);
+        int hold = k[0].held[i] + op1_mul16(frac, k[1].held[i] - k[0].held[i]);
+        int level = hold + op1_mul16(hammer, hit - hold);
+        out[i] = i ? op1_mul16(level, touch) : level;
+    }
 }
 
 static void render(void *self, int16_t *out, const int16_t *params)
@@ -213,10 +238,10 @@ static void render(void *self, int16_t *out, const int16_t *params)
         c->seen = strike;
         v->phase = v->twin = v->sub = 0;
         v->rng = 0x34ce21u + 0x9e3779b9u * (id + strike * 7u);
-        v->air = v->bass = v->pole1 = v->pole2 = 0;
+        v->air = v->bass = 0;
         c->breath = 1393 * id;
         c->ring = 32767 * 256;
-        c->mallet = 32767;
+        c->mallet = c->hammer = 32767;
         c->attack = c->gain = c->spark = 0;
         for (int k = 0; k < 4; k++) c->knob[k] = params[k];
     }
@@ -228,53 +253,82 @@ static void render(void *self, int16_t *out, const int16_t *params)
     int motion = op1_sin_q(sin, c->breath);
     c->breath += 2 + (id & 1);
 
-    /* Age both sounds from key-down, even at either end of the crossfade.
-     * The felt swells in 35 ms. The bar reaches full strength in two blocks.
-     * Cubing the felt transient gives the wood about 30 dB of decay in
-     * half a second at C5, with a longer resonance on lower notes. */
-    int rate = OP1_PITCH_INC[0] >> 18;
-    if (rate > 110) rate = 110;
-    if (rate < 0) rate = 0;
+    /* White and red each replace piano. Split their overlap evenly, so
+     * neither can evict the other. Use exact Q15 unity at the end stops. */
+    white += white >> 14;
+    red += red >> 14;
+    int overlap = op1_mul16(white, red);
+    int piano = 32768 - white - red + overlap;
+    int chime = white - (overlap >> 1);
+    int synth = red - (overlap - (overlap >> 1));
+
+    /* All three age from key-down. Haggstrom's higher notes ring for
+     * less time. Bound the extrapolation outside the measured register. */
+    int pitch = OP1_PITCH_INC[0];
+    int rate = pitch >> 17;
+    if (rate > 480) rate = 480;
+    if (rate < 126) rate = 126;
     int ring = c->ring >> 8;
-    c->ring -= ((c->ring >> 8) * (120 + rate) + 255) >> 8;
-    int mallet = c->mallet;
-    c->mallet -= (mallet + 15) >> 4;
-    c->attack = c->attack + 1350 > 32767 ? 32767 : c->attack + 1350;
-    int strike_attack = c->attack < 2048 ? c->attack * 16 : 32767;
-    int felt = op1_mul16(32767 - white, 21300 + op1_mul16(11000, ring) + (motion >> 6));
-    felt = op1_mul16(felt, c->attack);
-    int decay = op1_mul16(op1_mul16(ring, ring), ring);
-    int wood = op1_mul16(op1_mul16(white, decay), strike_attack);
-    int strength = felt + wood;
+    c->ring -= (ring * (18 + rate) + 255) >> 8;
+    /* Separate the fast mallet contact (~11 ms) from the string and
+     * unison bloom (~51 ms). Only the piano has a linear attack. */
+    c->mallet -= (c->mallet + 7) >> 3;
+    c->hammer -= (c->hammer * 29 + 1023) >> 10;
+    int mallet = c->mallet, hammer = c->hammer;
+    c->attack = c->attack + 2650 > 32767 ? 32767 : c->attack + 2650;
+    piano = op1_mul16(piano, c->attack);
+    chime = op1_mul16(op1_mul16(chime, ring), 32767 - mallet);
+    synth = op1_mul16(synth, 32767 - ((mallet + hammer) >> 1));
+    int strength = piano + chime + synth;
     int level = op1_mul16(strength, vel);
     int gain = c->gain * OP1_BLOCK, delta = level - c->gain;
     c->gain = level;
 
-    /* Factor the crossfade into one ramped gain and one spectral mix. Use
-     * the bar's share of the current level, not the knob a second time:
-     * the ringing modes must die away even over a sustaining pad. Only
-     * mixed blocks need a division. Keep the original Q15 pad endpoint. */
-    int mix = wood_share(wood, strength);
-    int pad = 32767 - mix;
-    int pitch = OP1_PITCH_INC[0];
-    int twin_gain = op1_mul16(pad, 2350 + (motion >> 6));
-    int second = op1_mul16(pad, 950 + op1_mul16(touch, 500 + (ring >> 4)));
-    int third = op1_mul16(pad, 260 + op1_mul16(touch, ring >> 5));
-    /* Tune the first overtone to a twelfth (3x). The two higher bending
-     * modes (6.375x and 10.5x) only sound during mallet contact. Harder
-     * hits excite them more strongly; a soft hit leaves mostly the root. */
-    int shine = op1_mul16(mix, touch);
-    int impact = op1_mul16(shine, mallet);
-    int hard = op1_mul16(impact, touch);
-    int bar = op1_mul16(shine, op1_mul16(6600, op1_mul16(decay, ring)));
-    int knock = op1_mul16(hard, 4600);
-    mallet = op1_mul16(op1_mul16(hard, mallet), 3200);
-    bar = bandlimit(bar, pitch, 324000000, 11);
-    knock = bandlimit(knock, pitch, 152000000, 10);
-    mallet = bandlimit(mallet, pitch, 92000000, 10);
-    if (pitch > 320000000) third = 0;
-    if (pitch > 480000000) second = 0;
-    int root = 13500 - twin_gain + op1_mul16(impact, 2000);
+    /* Mix coefficients once per block, then share the oscillators and one
+     * gain ramp. A fading strike leaves the sustained sound behind. */
+    int w = share(chime, strength), r = share(synth, strength);
+    int p = piano ? 32767 - w - r : 0;
+    int body = op1_mul16(ring, ring);
+    int key[5] = {0};
+    if (p) strings(key, pitch, hammer, touch);
+    int twin_gain = op1_mul16(p, key[0] >> 4);
+    int root = op1_mul16(p, key[0]) - twin_gain;
+    int contact = op1_mul16(op1_mul16(p, touch), mallet);
+    int second = op1_mul16(p, key[1]) + (contact >> 6);
+    int third = op1_mul16(p, key[2]) + (contact >> 7);
+    int fourth = op1_mul16(p, key[3]);
+    int fifth = op1_mul16(p, key[4]) + (contact >> 7);
+    int bass = 36000 - (pitch >> 9);
+    if (bass < 0) bass = 0;
+    if (bass > 32767) bass = 32767;
+    int upper = op1_mul16(op1_mul16(p, touch), bass);
+    int sixth = op1_mul16(upper, 1450 + (mallet >> 6));
+    int seventh = op1_mul16(upper, 730 + (mallet >> 6));
+
+    /* The bright contact dies well before the bar. A simultaneous higher
+     * note in the recording shouldn't become a sustained octave here. */
+    int strike_gain = op1_mul16(w, touch);
+    root += op1_mul16(w, 14000);
+    second += op1_mul16(strike_gain, op1_mul16(body, 300) + (mallet >> 5));
+    int bar = op1_mul16(strike_gain, 48 + op1_mul16(body, 355) +
+                        op1_mul16(hammer, 620) + op1_mul16(mallet, 3000 + rate * 8));
+
+    /* Subwoofer Lullaby: two clusters of beating lines, strongest around
+     * the root and octave. A brighter reed-like third settles after onset. */
+    root += op1_mul16(r, 8480 - (motion >> 6));
+    twin_gain += op1_mul16(r, 2100 + (motion >> 6));
+    second += op1_mul16(r, 7140 + (motion >> 6));
+    third += op1_mul16(r, 1700 + (hammer >> 5));
+    fourth += op1_mul16(r, 755);
+    fifth += op1_mul16(r, 300);
+    int low_root = op1_mul16(r, 3200);
+    int low_octave = bandlimit(op1_mul16(r, 2550 - (motion >> 6)), pitch, 486000000, 12);
+
+    second = bandlimit(second, pitch, 486000000, 12);
+    third = bandlimit(third, pitch, 324000000, 11);
+    fourth = bandlimit(fourth, pitch, 242000000, 11);
+    fifth = bandlimit(fifth, pitch, 193000000, 10);
+    bar = bandlimit(bar, pitch, 148000000, 10);
     int grit = blue > 16384 ? (blue - 16384) * 2 : 0;
     int warp = op1_mul16(blue, 680 + (blue >> 4)) + (grit >> 5);
     int crush = op1_mul16(grit, grit);
@@ -283,43 +337,43 @@ static void render(void *self, int16_t *out, const int16_t *params)
     c->spark -= c->spark >> 3;
     if ((v->rng >> 26) == 0) c->spark = 3000;
     int hiss = op1_mul16(green, 500 + (green >> 3) + c->spark);
-    /* Two poles in series. Full red keeps a little key tracking; at zero
-     * the coefficient is unity (transparent). */
-    int open = 32768 - red;
-    int floor = 1050 + (OP1_PITCH_INC[0] >> 14);
-    if (floor > 17000) floor = 17000;
-    int cutoff = floor + op1_mul16(32768 - floor, op1_mul16(open, op1_mul16(open, open)));
-
-    if (!gain && !level && !(v->pole1 >> 15) && !(v->pole2 >> 15)) {
+    if (!gain && !level) {
         /* Fully decayed bar: advance phases, but skip synthesis. */
         uint32_t ph = v->phase, twin = v->twin, sub = v->sub;
         for (int n = 0; n < OP1_BLOCK; ++n) {
             uint32_t step = OP1_PITCH_INC[n];
             ph += step;
-            twin += step + (step >> 11);
-            sub += step >> 4;
+            twin += step + (step >> SC_SUB_SHIFT);
+            sub += step >> SC_SUB_SHIFT;
             out[n] = 0;
         }
         v->phase = ph; v->twin = twin; v->sub = sub;
     } else {
 #ifdef SC_NATIVE
         const Tone tone = {sin, OP1_PITCH_INC, bend_table(warp, grit),
-                           second, third, twin_gain, bar, knock, mallet,
-                           gain, delta, cutoff, crush, root};
+                           second, third, twin_gain, fourth, fifth, bar,
+                           gain, delta, crush, root, sixth, seventh, low_root, low_octave};
         sc_tone(v, out, &tone);
 #else
         if (!warp) carrier(v, out, sin, root, second, third, 0, 0);
         else if (!grit) carrier(v, out, sin, root, second, third, warp, 0);
         else carrier(v, out, sin, root, second, third, warp, grit);
-        if (mallet) partials(v, out, sin, twin_gain, bar, knock, mallet);
-        else if (knock) partials(v, out, sin, twin_gain, bar, knock, 0);
-        else if (bar) partials(v, out, sin, twin_gain, bar, 0, 0);
+        pair(v->sub, out, sin, SC_SIXTH, SC_SEVENTH, sixth, seventh);
+        pair(v->sub, out, sin, SC_LOW_ROOT, SC_LOW_OCTAVE, low_root, low_octave);
+        if (bar) partials(v, out, sin, twin_gain, fourth, fifth, bar);
+        else if (fifth) partials(v, out, sin, twin_gain, fourth, fifth, 0);
+        else if (fourth) partials(v, out, sin, twin_gain, fourth, 0, 0);
         else partials(v, out, sin, twin_gain, 0, 0, 0);
         if (crush) for (int n = 0; n < OP1_BLOCK; ++n) {
             int y = out[n], crushed = ((y + 2048) >> 12) * 4096;
             out[n] = y + op1_mul16(crushed - y, crush);
         }
-        envelope(v, out, gain, delta, cutoff);
+        /* Fuse starts at the same gain, not at the end of this ramp. */
+        int ramp = gain;
+        for (int n = 0; n < OP1_BLOCK; ++n) {
+            ramp += delta;
+            out[n] = op1_mul16(out[n], ramp >> 7);
+        }
 #endif
     }
     fuse(v, out, gain, delta, hiss);

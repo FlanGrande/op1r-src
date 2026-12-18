@@ -2,10 +2,16 @@
 #ifndef SINECRAFT_H
 #define SINECRAFT_H
 
-/* Xylophone modes, in sixteenths of the root. Shared with sinecraft_dsp.S. */
-#define SC_BAR 48
-#define SC_KNOCK 102
-#define SC_MALLET 168
+/* One phase at 1/512 pitch: chime mode + stretched string harmonics.
+ * The unison string runs one part in 512 sharp. Shared with sinecraft_dsp.S. */
+#define SC_SUB_SHIFT 9
+#define SC_BAR 3363
+#define SC_FOURTH 2053
+#define SC_FIFTH 2570
+#define SC_SIXTH 3092
+#define SC_SEVENTH 3617
+#define SC_LOW_ROOT 509
+#define SC_LOW_OCTAVE 1017
 
 #ifndef __ASSEMBLER__
 #include "op1_plugin.h"
