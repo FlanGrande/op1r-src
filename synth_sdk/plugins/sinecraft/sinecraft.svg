@@ -126,7 +126,8 @@
 <rect x="304" y="71.4824" width="3" height="1.0352" fill="#797998"/>
 <rect x="306.4824" y="72" width="1.0352" height="3" fill="#797998"/>
 <rect x="307" y="74.4824" width="6" height="1.0352" fill="#797998"/>
-<rect x="4" y="80.4824" width="54" height="1.0352" fill="#307268"/>
+<rect x="4" y="80.4824" width="19" height="1.0352" fill="#307268"/>
+<rect x="30" y="80.4824" width="28" height="1.0352" fill="#307268"/>
 <rect x="57.4824" y="78" width="1.0352" height="3" fill="#307268"/>
 <rect x="58" y="77.4824" width="3" height="1.0352" fill="#307268"/>
 <rect x="60.4824" y="75" width="1.0352" height="3" fill="#307268"/>

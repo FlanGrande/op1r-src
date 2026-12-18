@@ -198,12 +198,14 @@ static void fortress(int t)
     }
 }
 
+enum { TRUNK_X = 23, STEM_X = 21, STEM_WIDTH = 7 };
+
 static void grove(int t)
 {
     int leaf = reveal(0x18c588,t), trunk = reveal(COPPER,t);
     fill(12,53,30,24,BLACK);
     PATH(27,52,leaf,MEDIUM, -14,21,-14,7,-9,7,-9,1,8,1,8,7,14,7,14,21,-14,21);
-    PATH(26,73,trunk,MEDIUM, -3,14,-3,0, UP, 4,14,4,0);
+    PATH(TRUNK_X,73,trunk,MEDIUM, 0,14,0,0, UP, STEM_WIDTH,14,STEM_WIDTH,0);
     for (int i = 0; i < 2; ++i) {
         int x = i ? 303 : 285, y = i ? 61 : 50;
         fill(x-9,y,18,36-(y-50),BLACK);
@@ -219,7 +221,7 @@ static void fungi(int t)
     fill(7,42,35,36,BLACK);
     PATH(24,42,cap,MEDIUM, -16,17,-16,7,-10,7,-10,1,11,1,11,7,17,7,17,17,-16,17,
          UP, -12,17,-12,29, UP, -8,17,-8,23, UP, 13,17,13,32);
-    PATH(24,59,stem,MEDIUM, -3,28,-3,0, UP, 4,28,4,0);
+    PATH(STEM_X,59,stem,MEDIUM, 0,28,0,0, UP, STEM_WIDTH,28,STEM_WIDTH,0);
     fill(18,52,4,4,light); fill(29,47,3,3,light);
     fill(297,66,17,16,BLACK);
     PATH(305,67,cap,MEDIUM, -8,8,-8,3,-4,3,-4,0,5,0,5,3,9,3,9,8,-8,8, UP, 0,8,0,20);
@@ -232,10 +234,15 @@ static void valley(int heat, int hills)
 {
     if (hills < 128) peaks(hills); else fortress(hills);
     int back = convert(heat, 46), far = mix(0x307268, 0xad293f, back);
-    TERRAIN(4,81,FAR_BLOCK,far,FINE, -18,-1,6,7,9);
+    /* Break the far ledge at the trunk, including when it becomes a stem. */
+    int trees = convert(heat, 76);
+    int trunk = trees < 128 ? TRUNK_X : STEM_X;
+    line(4,81,trunk,81,FINE,far);
+    line(trunk+STEM_WIDTH,81,58,81,FINE,far);
+    line(58,81,58,78,FINE,far);
+    TERRAIN(58,78,FAR_BLOCK,far,FINE, -1,6,7,9);
     TERRAIN(196,84,FAR_BLOCK,far,FINE, -7,-1,-5,6,7);
     line(307,78,316,78,FINE,far);
-    int trees = convert(heat, 76);
     if (trees < 128) grove(trees); else fungi(trees);
 }
 
@@ -394,9 +401,15 @@ static void creeper(int amount)
     fill_q(cx-body,neck,2*body,8*u,BLACK);
     square_q(cx-4*u,cy-4*u,8*u,MEDIUM,c);
     for (int s = -1; s <= 1; s += 2) {
-        int edge = cx+s*body;
-        stroke((op1_pt){edge,neck}, (op1_pt){edge,feet}, MEDIUM,c);
-        stroke((op1_pt){edge,feet}, (op1_pt){edge-s*u,feet}, MEDIUM,c);
+        int edge = cx+s*body, toe = edge-s*u;
+        /* Keep two units clear of the sleeve at (98,98-lift). Clip before
+         * rasterization: a black overdraw can leave green on the OP-1. */
+        int hidden = s > 0 && edge >= OP1_Q10(96);
+        int bottom = hidden ? OP1_Q10(96-lift) : feet;
+        int heel = hidden ? OP1_Q10(96) : edge;
+        stroke((op1_pt){edge,neck}, (op1_pt){edge,bottom}, MEDIUM,c);
+        if (!hidden || toe < heel)
+            stroke((op1_pt){heel,feet}, (op1_pt){toe,feet}, MEDIUM,c);
         fill_q(cx+s*2*u-u,cy-2*u,2*u,2*u,c);
     }
     fill_q(cx-u,cy,2*u,2*u,c);
@@ -491,11 +504,10 @@ static void glitch(int y, int blue, int iris)
 static void portrait(int blue)
 {
     int y = 34 - lift;
-    /* One outline per plane, with the blue concentrated in the shirt. */
-    /* Mask just the five ledges that enter the silhouette and the sliver
-     * of Creeper behind the left sleeve. The rest is already black. */
+    /* Mask only the ledges that enter the silhouette. */
     fill(126,79,3,4,BLACK);
-    fill(96,y+62,14,64+lift,BLACK);
+    fill(96,109,6,4,BLACK);
+    fill(96,133,6,4,BLACK);
     fill(218,109,6,4,BLACK);
     fill(218,139,6,4,BLACK);
     PATH(160,y,BLUE,BOLD, -32,94,-62,94,-62,64,-32,64, UP, 32,94,62,94,62,64,32,64,
