@@ -70,6 +70,25 @@ static void path(int x, int y, int c, int w, const int16_t *p, int len)
             line(x+p[i-2], y+p[i-1], x+p[i], y+p[i+1], w, c);
 }
 
+/* Terrain runs read left to right in whole blocks. A negative run ends
+ * with one step up, positive one step down; the last run stays level. */
+enum { NEAR_BLOCK = 6, FAR_BLOCK = 3 };
+#define TERRAIN(x,y,unit,c,w,...) do { static const int8_t runs[] = {__VA_ARGS__}; \
+    terrain(x, y, unit, c, w, runs, sizeof runs); } while (0)
+static void terrain(int x, int y, int unit, int c, int w, const int8_t *runs, int n)
+{
+    for (int i = 0; i < n; ++i) {
+        int step = runs[i] < 0 ? -unit : unit;
+        int next = x + step * runs[i];
+        if (next != x) line(x,y,next,y,w,c);
+        x = next;
+        if (i+1 < n) {
+            line(x,y,x,y+step,w,c);
+            y += step;
+        }
+    }
+}
+
 static void star(int x, int y, int r, int c)
 {
     line(x-r, y, x+r, y, FINE, c);
@@ -104,12 +123,12 @@ static void moonlight(int t, int white)
     PATH(48+drift,25,cloud,FINE, -32,0,-8,0,-6,2,-8,4,-17,4,-19,6,-17,8,15,8, UP, 1,4,25,4);
     PATH(270-drift,15,cloud,FINE, 5,0,29,0, UP, 12,4,-9,4,-11,6,-9,8,0,8,2,10,0,12,-28,12);
 
-    /* Shallow parabola: center y=19 at the ends and 12 above the head.
-     * The moon clears both the bobbing portrait and the nearest Creeper. */
+    /* Center y=21 at the ends and 14 above the head. A nine-unit radius
+     * leaves room for the nearest Creeper directly below the rising moon. */
     int u = white - 16384;
-    int x = travel(106,214,white), y = OP1_Q10(12) + ((u*u >> 10)*7 >> 8);
+    int x = travel(106,214,white), y = OP1_Q10(14) + ((u*u >> 10)*7 >> 8);
     fill_q(x-OP1_Q10(12),y-OP1_Q10(12),OP1_Q10(24),OP1_Q10(24),BLACK);
-    square_q(x-OP1_Q10(10),y-OP1_Q10(10),OP1_Q10(20),MEDIUM,light);
+    square_q(x-OP1_Q10(9),y-OP1_Q10(9),OP1_Q10(18),MEDIUM,light);
     int crater = reveal(0x888898,t);
     square_q(x-OP1_Q10(6),y-OP1_Q10(7),OP1_Q10(3),FINE,crater);
     square_q(x+OP1_Q10(2),y-OP1_Q10(3),OP1_Q10(3),FINE,crater);
@@ -132,20 +151,19 @@ static void cavern(int t, int hills)
 {
     /* Broken netherrack ceiling, glowstone teeth and two falling lava seams. */
     int rock = reveal(BRICK,t), hot = reveal(LAVA,t), glow = reveal(EMBER,t);
-    PATH(0,0,rock,MEDIUM, 4,20,18,20,18,13,43,13,43,8,77,8,77,16,96,16,96,24,104,24,
-         104,11,128,11,128,6,152,6,152,12,169,12,169,7,196,7,196,16,209,16,209,10,
-         241,10,241,18,259,18,259,8,291,8,291,14,308,14,308,23,316,23);
-    PATH(0,0,hot,FINE, 32,13,32,25,38,25,38,13, UP, 79,12,89,12, UP, 110,15,117,15,117,20,123,20,
-         UP, 154,12,154,18,162,18,162,22,167,22,167,12, UP, 281,8,281,19,286,19,286,8);
-    fill(34,18,2,5,glow); fill(156,14,4,3,glow); fill(163,16,2,4,glow);
-    fill(283,11,2,5,glow);
-    /* Keep the streams above the snow until the ridges recede. */
+    TERRAIN(4,21,FAR_BLOCK,rock,MEDIUM,
+        -4,-1,-6,-2,11,1,5,1,-2,-1,-1,-5,-2,7,1,-4,-1,8,1,1,-3,-1,9,1,1,-4,-1,-1,9,1,4,1,3);
+    PATH(0,0,hot,FINE, 31,15,31,24,37,24,37,15, UP, 112,18,118,18,118,21,124,21,
+         UP, 154,12,154,18,160,18,160,21,166,21,166,12, UP, 280,9,280,18,286,18,286,9);
+    fill(33,18,2,4,glow); fill(156,14,3,3,glow); fill(162,16,2,3,glow);
+    fill(282,11,2,5,glow);
+    /* Keep the streams clear of the peaks until the ridges recede. */
     int open = hills > 128 ? hills-128 : 0;
-    int left = 50 + (16*open >> 7), right = 44 + (10*open >> 7);
-    line(52,9,52,left,MEDIUM,hot); line(58,9,58,left,MEDIUM,hot);
-    line(244,19,244,right,MEDIUM,hot); line(248,19,248,right,MEDIUM,hot);
-    flow(54,9,left,10,340,glow);
-    flow(246,19,right,7,880,glow);
+    int left = 47 + (18*open >> 7), right = 43 + (10*open >> 7);
+    line(52,10,52,left,MEDIUM,hot); line(58,10,58,left,MEDIUM,hot);
+    line(247,19,247,right,MEDIUM,hot); line(253,19,253,right,MEDIUM,hot);
+    flow(55,10,left,10,340,glow);
+    flow(250,19,right,7,880,glow);
 }
 
 static void sky(int heat, int hills, int white)
@@ -163,25 +181,22 @@ static void sky(int heat, int hills, int white)
 static void peaks(int t)
 {
     int ridge = reveal(0x797998,t);
-    PATH(0,0,ridge,FINE, 4,70,20,70,20,64,43,64,43,59,54,59,54,52,63,52,63,46,74,46,
-         74,53,81,53,81,61,89,61,89,66,97,66,97,59,105,59,105,68,115,68,115,73,125,73);
-    PATH(0,0,ridge,FINE, 196,73,209,73,209,67,218,67,218,59,229,59,229,63,238,63,238,54,
-         246,54,246,46,260,46,260,52,267,52,267,61,275,61,275,68,303,68,303,74,316,74);
+    TERRAIN(4,69,FAR_BLOCK,ridge,FINE, -5,-2,-6,-2,-2,-1,-2,-1,3,1,1,2,1,1,-2,-1,2,1,1,1,1,1);
+    TERRAIN(196,72,FAR_BLOCK,ridge,FINE, -3,-1,-2,-1,3,-2,-1,-1,-2,-1,-1,4,1,1,1,1,1,1,1,7,1,2);
 }
 
 static void fortress(int t)
 {
     int basalt = reveal(0x922942,t), rim = reveal(0xe24055,t), fire = reveal(EMBER,t);
     /* Sheer basalt columns on the left, bridge spanning the right ravine. */
-    PATH(0,0,basalt,MEDIUM, 4,67,65,67,65,50,72,50,72,38,80,38,80,70,90,70,90,56,101,56,
-         101,65,113,65,113,48,125,48);
-    PATH(0,0,basalt,MEDIUM, 196,62,229,62,229,67,233,67,233,75,239,75,239,67,243,67,243,62,
-         265,62,265,67,269,67,269,74,275,74,275,67,279,67,279,62,316,62);
-    PATH(0,0,rim,FINE, 196,55,209,55, UP, 229,55,291,55, UP, 311,55,316,55);
-    for (int x = 209; x <= 291; x += 82) {
-        PATH(x,0,rim,MEDIUM, 0,55,0,36,5,36,5,40,9,40,9,36,13,36,13,40,17,40,17,36,21,36,21,55);
-        PATH(x,0,basalt,FINE, 2,62,2,75, UP, 18,62,18,75);
-        fill(x+5,48,2,5,fire); fill(x+13,48,2,5,fire);
+    TERRAIN(4,66,FAR_BLOCK,basalt,MEDIUM, -19,-1,-1,-1,-1,4,1,1,1,1,-3,-1,-1,2,1,1);
+    TERRAIN(196,60,FAR_BLOCK,basalt,MEDIUM, 10,1,1,-2,-1,-1,5,1,1,-2,-1,-1,12);
+    PATH(0,0,rim,FINE, 196,54,208,54, UP, 229,54,292,54, UP, 313,54,316,54);
+    for (int x = 208; x <= 292; x += 84) {
+        TERRAIN(x,36,FAR_BLOCK,rim,MEDIUM, 1,-2,1,-2,1);
+        PATH(x,0,rim,MEDIUM, 0,36,0,54, UP, 21,36,21,54);
+        PATH(x,0,basalt,FINE, 3,60,3,75, UP, 18,60,18,75);
+        fill(x+5,46,2,5,fire); fill(x+14,46,2,5,fire);
     }
 }
 
@@ -195,7 +210,7 @@ static void grove(int t)
         int x = i ? 303 : 285, y = i ? 61 : 50;
         fill(x-9,y,18,36-(y-50),BLACK);
         PATH(x,y,leaf,MEDIUM, -8,19,-8,13,-5,13,-5,6,-3,6,-3,0,3,0,3,6,5,6,5,13,8,13,8,19,-8,19);
-        line(x,y+19,x,86,MEDIUM,trunk);
+        line(x,y+19,x,87,MEDIUM,trunk);
     }
 }
 
@@ -209,31 +224,32 @@ static void fungi(int t)
     PATH(24,59,stem,MEDIUM, -3,28,-3,0, UP, 4,28,4,0);
     fill(18,52,4,4,light); fill(29,47,3,3,light);
     fill(297,66,17,16,BLACK);
-    PATH(305,67,cap,MEDIUM, -8,8,-8,3,-4,3,-4,0,5,0,5,3,9,3,9,8,-8,8, UP, 0,8,0,19);
+    PATH(305,67,cap,MEDIUM, -8,8,-8,3,-4,3,-4,0,5,0,5,3,9,3,9,8,-8,8, UP, 0,8,0,20);
     fill(307,71,2,2,light);
 }
 
-/* A winding river through a cutaway of grass blocks. Each ledge has its
- * own contour, depth and staggered root line. */
+/* The two grids share an origin at (4,3). Leave channels open under the
+ * waterfalls, including during the transition to lava. */
 static void valley(int heat, int hills)
 {
     if (hills < 128) peaks(hills); else fortress(hills);
     int back = convert(heat, 46), far = mix(0x307268, 0xad293f, back);
-    PATH(0,0,far,FINE, 4,80,60,80,60,74,77,74,77,78,98,78,98,85,126,85);
-    PATH(196,0,far,FINE, 0,85,22,85,22,79,38,79,38,74,57,74,57,78,80,78, UP, 111,79,120,79);
+    TERRAIN(4,81,FAR_BLOCK,far,FINE, -18,-1,6,7,9);
+    TERRAIN(196,84,FAR_BLOCK,far,FINE, -7,-1,-5,6,7);
+    line(307,78,316,78,FINE,far);
     int trees = convert(heat, 76);
     if (trees < 128) grove(trees); else fungi(trees);
     int moss = mix(0x00c583, RED, convert(heat, 91));
     int rock = mix(0x505270, 0x9f3044, convert(heat, 115));
-    int glint = mix(moss, mix(0xafffde, 0xffc66b, back), pulse >> 1);
-    PATH(0,0,moss,MEDIUM, 4,87,38,87,38,99,50,99,50,105,72,105,72,111,98,111);
-    PATH(0,0,glint,FINE, 4,92,12,92,12,96,16,96,16,92,23,92, UP, 35,92,38,92,
-         UP, 55,109,61,109,61,113,65,113,65,109, UP, 8,83,10,86, UP, 13,86,16,81);
-    /* Leave channels open at x=26..33 and 276..284, even in the Nether. */
-    PATH(0,0,rock,FINE, 4,116,14,116,14,113,23,113, UP, 36,113,43,113,43,116,54,116,54,126,76,126);
-    PATH(220,0,moss,MEDIUM, 0,108,22,108,22,101,37,101,37,92,45,92,45,86,96,86,
-         UP, 45,92,79,92,79,99,96,99);
-    PATH(220,0,rock,FINE, 8,124,30,124,30,119,52,119, UP, 67,119,87,119,87,123,96,123);
+    int glint = mix(moss, mix(0xafffde, 0xffc66b, back), pulse >> 2);
+    TERRAIN(4,87,NEAR_BLOCK,glint,MEDIUM, 6,1,1,3,5);
+    PATH(0,0,moss,FINE, 8,83,10,86, UP, 13,86,16,81);
+    TERRAIN(4,117,NEAR_BLOCK,rock,FINE, -2,1);
+    TERRAIN(40,111,NEAR_BLOCK,rock,FINE, 1,1,1,3);
+    TERRAIN(220,111,NEAR_BLOCK,glint,MEDIUM, -4,-2,-1,-1,8);
+    TERRAIN(268,93,NEAR_BLOCK,moss,MEDIUM, 5,3);
+    TERRAIN(226,123,NEAR_BLOCK,rock,FINE, -4,4);
+    TERRAIN(286,117,NEAR_BLOCK,rock,FINE, 3,2);
 }
 
 static void shore(int heat)
@@ -241,41 +257,44 @@ static void shore(int heat)
     int t = convert(heat, 124);
     int water = mix(0x426cbb, 0xfb3d28, t);
     int foam = mix(0x73cbff, 0xffb338, t);
-    /* Each reflection has two pixels of play inside its own bank. */
+    /* Resting endpoints leave space for a two-pixel sway on each side.
+     * Half a sine-table step per millisecond = 16.384 s per cycle. */
     static const int16_t ripples[][4] = {
-        {23,32,269,282}, {33,46,273,289}, {35,68,255,288}, {36,59,264,282},
-        {39,63,256,286}, {45,61,263,285}, {48,64,262,290}
+        {24,34, 272,286}, {34,46, 262,286}, {36,65, 254,288},
+        {39,60, 264,282}, {41,66, 253,286}, {46,61, 260,288}, {48,65, 263,287}
     };
-    for (int i = 0; i < 7; ++i) {
+    for (unsigned i = 0; i < sizeof ripples / sizeof *ripples; ++i) {
         int y = 121 + i*5;
-        int drift = op1_sin((clock_ms >> 1) + i*1857) >> 4;
         int c = i % 3 ? water : foam;
         const int16_t *r = ripples[i];
+        int drift = op1_sin((clock_ms >> 1) + i*1857) >> 4;
         fill_q(OP1_Q10(r[0])+drift, OP1_Q10(y), OP1_Q10(r[1]-r[0]), FINE, c);
         fill_q(OP1_Q10(r[2])-drift, OP1_Q10(y+2), OP1_Q10(r[3]-r[2]), FINE, c);
     }
     PATH(26,88,water,MEDIUM, 0,0,0,30, UP, 7,0,7,30, UP, -5,30,13,30);
-    PATH(276,93,water,MEDIUM, 0,0,0,27, UP, 8,0,8,27, UP, -6,27,16,27);
+    PATH(276,94,water,MEDIUM, 0,0,0,26, UP, 8,0,8,26, UP, -6,26,16,26);
     flow(29,88,118,9,0,foam);
-    flow(280,93,120,8,550,foam);
+    flow(280,94,120,8,550,foam);
     int near = convert(heat, 176), grass = mix(GREEN, RED, near);
     int earth = mix(0x545674, 0xa33244, near);
-    PATH(0,0,earth,FINE, 33,138,33,146,41,146,41,154,62,154, UP, 68,154,68,143);
-    PATH(220,0,earth,FINE, 38,150,38,154, UP, 74,154,74,145);
-    PATH(0,0,grass,MEDIUM, 3,133,21,133,21,138,33,138, UP, 68,143,80,143,80,134,100,134);
-    PATH(220,0,grass,MEDIUM, 4,141,23,141,23,150,38,150, UP, 74,145,89,145,89,133,96,133);
+    TERRAIN(4,135,NEAR_BLOCK,grass,MEDIUM, 3,2);
+    PATH(0,0,earth,FINE, 34,141,34,147,40,147,40,153,64,153, UP, 70,153,70,147);
+    TERRAIN(70,147,NEAR_BLOCK,grass,MEDIUM, -1,-1,3);
+    TERRAIN(220,141,NEAR_BLOCK,grass,MEDIUM, 4,2);
+    PATH(0,0,earth,FINE, 256,147,256,153, UP, 292,153,292,147);
+    TERRAIN(292,147,NEAR_BLOCK,grass,MEDIUM, -2,-1,1);
     if (near < 128) {
         PATH(0,0,grass,MEDIUM, 6,124,11,130, UP, 14,130,14,121, UP, 17,130,20,126,
              UP, 228,132,232,138, UP, 235,138,235,128, UP, 238,138,242,134);
-        PATH(26,137,grass,FINE, 0,0,0,-7, UP, 0,-2,4,-5);
-        PATH(296,145,grass,FINE, 0,0,0,-10, UP, 0,-3,4,-6);
+        PATH(26,141,grass,FINE, 0,0,0,-11, UP, 0,-4,4,-7);
+        PATH(296,147,grass,FINE, 0,0,0,-12, UP, 0,-5,4,-8);
         fill(23,127,6,3,RED); fill(25,125,2,2,RED);
         fill(293,132,6,3,RED); fill(295,130,2,2,RED);
     } else {
         int flame = reveal(EMBER,near);
         int h = clock_ms / 170 % 4;
         for (int i = 0; i < 2; ++i) {
-            int x = i ? 234 : 12, y = i ? 140 : 132;
+            int x = i ? 234 : 12, y = i ? 140 : 134;
             fill(x-5,y-6-h,3,6+h,LAVA);
             fill(x-1,y-12+h,3,12-h,flame);
             fill(x+3,y-5,3,5,RED);
@@ -290,7 +309,7 @@ static void creeper(int amount)
     /* One fractional unit for the entire 8x8 mask, including the face.
      * Never round the eyes independently of the head. */
     int u = travel(2,6,amount);
-    int cx = travel(55,91,amount), cy = travel(82,56,amount);
+    int cx = travel(76,91,amount), cy = travel(86,56,amount);
     int body = 8*u/3, neck = cy+4*u, feet = cy+12*u;
     int c = mix(0x40af78, GREEN, amount >> 7);
     fill_q(cx-4*u,cy-4*u,8*u,8*u,BLACK);
@@ -306,36 +325,28 @@ static void creeper(int amount)
     fill_q(cx-2*u,cy+u,u,2*u,c); fill_q(cx+u,cy+u,u,2*u,c);
 }
 
+/* Draw a strip parallel to the shaft. The sprite's fixed 18:7 slope
+ * matches the flight path; changing scale never rotates it. */
+static void arrow_strip(op1_pt tip, op1_pt axis, int row, int from, int to, int width, int color)
+{
+    int x = tip.x - row*axis.y, y = tip.y + row*axis.x;
+    stroke((op1_pt){x+from*axis.x, y+from*axis.y},
+           (op1_pt){x+to*axis.x, y+to*axis.y}, width, color);
+}
+
 static void arrow(int pos)
 {
-    /* Two projections of the same arrow. Its near end moves farther than
-     * the feathers, exposing a wide, tilted head as it comes out of the screen.
-     * Tip stays eight units from the temple at the closest setting. */
-    static const int16_t points[][4] = { /* far x,y -> near x,y */
-        {236,53, 200,67}, {240,48, 208,48}, {241,52, 211,61}, {243,55, 222,67},
-        {254,49, 229,50}, {257,45, 229,43}, {262,44, 236,39}, {259,48, 236,46},
-        {264,50, 244,47}, {259,51, 237,51}
-    };
-    static const uint8_t edges[][2] = {
-        {0,1},{1,2},{2,3},{3,0},{0,2}, /* barbs and central ridge */
-        {2,7},{4,5},{5,6},{6,7},{7,8},{8,9},{9,4}
-    };
-    op1_pt p[sizeof points / sizeof *points];
-    for (unsigned i = 0; i < sizeof points / sizeof *points; ++i) {
-        const int16_t *v = points[i];
-        p[i] = (op1_pt){travel(v[0],v[2],pos), travel(v[1],v[3],pos)};
-    }
-    for (int mask = 1; mask >= 0; --mask) {
-        /* A second bevel opens up on the near face as the point turns. */
-        if (!mask && pos > 8192) {
-            op1_pt bevel = {travel(240,210,pos), travel(52,56,pos)};
-            stroke(p[0],bevel,pos >> 4,BLUE);
-        }
-        for (unsigned i = 0; i < sizeof edges / sizeof *edges; ++i) {
-            int width = i < 6 ? FINE + (pos >> 5) : HAIRLINE + (pos >> 6);
-            int color = i == 4 ? ICE : i == 5 ? GOLD : WHITE;
-            stroke(p[edges[i][0]], p[edges[i][1]], width + mask*OP1_Q10(2), mask ? BLACK : color);
-        }
+    op1_pt tip = {travel(236,200,pos), travel(57,71,pos)};
+    int scale = 576 + (pos * 448 >> 15); /* Q10, 9/16 to full size */
+    op1_pt axis = {scale, -(7*scale+9)/18};
+    /* Keep the point and feathers solid against both landscapes. The
+     * large swept-back barbs give the near end its foreshortened shape. */
+    arrow_strip(tip,axis,0,0,37,3*scale + OP1_Q10(2),BLACK);
+    arrow_strip(tip,axis,0,8,33,5*scale/2,GOLD);
+    for (int row = -7; row <= 7; ++row) {
+        int d = row < 0 ? -row : row;
+        arrow_strip(tip,axis,row,2*d,10+d,5*scale/3,WHITE);
+        if (d <= 4) arrow_strip(tip,axis,row,27+d,36+d,5*scale/3,WHITE);
     }
 }
 
@@ -404,14 +415,14 @@ static void portrait(int blue)
     int y = 34 - lift;
     /* One outline per plane, with the blue concentrated in the shirt. */
     fill(96,y+62,128,64+lift,BLACK);
-    fill(124,y-3,72,70,BLACK);
+    fill(126,y-1,68,68,BLACK);
     PATH(160,y,BLUE,BOLD, -32,94,-62,94,-62,64,-32,64, UP, 32,94,62,94,62,64,32,64,
          UP, -32,76,-32,118,32,118,32,76,
          UP, -16,64,-16,71,-8,71,-8,77,8,77,8,71,16,71,16,64);
-    PATH(160,y,GOLD,MEDIUM, -62,95,-62,118, UP, 62,95,62,118);
+    PATH(160,y,COPPER,MEDIUM, -62,95,-62,118, UP, 62,95,62,118);
     PATH(160,y,0x754831,BOLD, -32,24,-32,0,32,0,32,24);
     PATH(160,y,COPPER,MEDIUM, -32,24,-24,24,-24,16,24,16,24,24,32,24);
-    PATH(160,y,GOLD,MEDIUM, -32,24,-32,64,32,64,32,24, UP, -8,40,-8,46,8,46,8,40);
+    PATH(160,y,COPPER,MEDIUM, -32,24,-32,64,32,64,32,24);
     PATH(160,y,COPPER,MEDIUM, -16,64,-16,48,-8,48,-8,54,8,54,8,48,16,48,16,64);
     int iris = mix(BLUE,WHITE,blue);
     for (int s = -1; s <= 1; s += 2) {
