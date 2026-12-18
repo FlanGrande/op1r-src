@@ -17,4 +17,5 @@ run: $(BIN)
 previews: $(BIN)
 	$(BIN) --preview $(OUT)
 check: $(BIN)
+	python3 ../tests/check_svg.py
 	SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy $(BIN) --check

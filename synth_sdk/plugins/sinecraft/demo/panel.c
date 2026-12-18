@@ -44,6 +44,9 @@ static void text(const char *s, int x, int y, int size, int rgb, int center)
 }
 
 /* Same flat line ends and Q10 coordinates as the OP-1 raster calls. */
+/* The standalone demo has no SVG loader. Request the equivalent C strokes. */
+void *host_find_node(void *scr, const char *id) { (void)scr; (void)id; return NULL; }
+void host_node_set_visible(void *node, int on) { (void)node; (void)on; }
 void host_screen_draw(void *scr, int dt)
 {
     (void)scr; (void)dt;

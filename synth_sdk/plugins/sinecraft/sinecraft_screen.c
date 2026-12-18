@@ -1,6 +1,7 @@
 /* Sinecraft — after Flan's example.kra. Copyright (C) 2026 Flan.
  * GPL-3.0-or-later with the OP-1 firmware permission (see LICENSE and NOTICE).
- * Lines are shared by the device and the desktop host. Units: 320 x 160. */
+ * Static layers in sinecraft.svg are built from these same strokes by
+ * gen_svg.c. Units: 320 x 160. */
 #include "sinecraft.h"
 
 enum { BLACK = 0, BLUE = 0x519fff, GREEN = 0x00ed95, WHITE = 0xf5f6ff,
@@ -12,7 +13,6 @@ static uint32_t previous[OP1_VOICES];
 static int age[OP1_VOICES], pulse, lift;
 static unsigned clock_ms;
 static int last_green, last_white;
-static int last_heat, last_cloud, last_ash;
 
 static int mix(int a, int b, int t) /* 0..256 */
 {
@@ -112,13 +112,17 @@ static int reveal(int color, int stage)
     return mix(BLACK, color, 2 * (fade < 0 ? -fade : fade));
 }
 
-static void moonlight(int t, int drift)
+static void stars(int t)
 {
     int light = reveal(WHITE,t);
     star(160, 14, 4, light);
     star(35, 13, 3, light); star(83, 37, 2, light); star(213, 19, 3, light);
     star(299, 31, 2, light); star(19, 46, 2, light); star(225, 44, 2, light);
     star(113, 47, 2, light); star(194, 9, 1, light);
+}
+
+static void clouds(int t, int drift)
+{
     int cloud = reveal(0x686b86,t);
     PATH(48+drift,25,cloud,FINE, -32,0,-8,0,-6,2,-8,4,-17,4,-19,6,-17,8,15,8, UP, 1,4,25,4);
     PATH(270-drift,15,cloud,FINE, 5,0,29,0, UP, 12,4,-9,4,-11,6,-9,8,0,8,2,10,0,12,-28,12);
@@ -150,7 +154,7 @@ static void flow(int x, int top, int bottom, int length, int offset, int color)
     if (end > span) fill_q(OP1_Q10(x), OP1_Q10(top), FINE, end-span, color);
 }
 
-static void cavern(int t, int left, int right)
+static void ceiling(int t)
 {
     /* Broken netherrack ceiling, glowstone teeth and two falling lava seams. */
     int rock = reveal(BRICK,t), hot = reveal(LAVA,t), glow = reveal(EMBER,t);
@@ -160,8 +164,6 @@ static void cavern(int t, int left, int right)
          UP, 154,12,154,18,160,18,160,21,166,21,166,12, UP, 280,9,280,18,286,18,286,9);
     fill(33,18,2,4,glow); fill(156,14,3,3,glow); fill(162,16,2,3,glow);
     fill(282,11,2,5,glow);
-    line(52,10,52,left,MEDIUM,hot); line(58,10,58,left,MEDIUM,hot);
-    line(247,19,247,right,MEDIUM,hot); line(253,19,253,right,MEDIUM,hot);
 }
 
 static void dust(int t, unsigned ash)
@@ -237,64 +239,23 @@ static void valley(int heat, int hills)
     if (trees < 128) grove(trees); else fungi(trees);
 }
 
-/* The SDK restores these rectangles before drawing the live layers. Keep
- * the moon live for white sweeps. In the cavern the valley must be drawn
- * over the moving lava: their antialiased edges meet on some panels. */
-static void backdrop(void *scr, int dt, int heat, int white)
-{
-    static const op1_rect_t moving[] = {
-        {0,80,319,159},   /* banks, water, shoulders */
-        {0,30,319,79},    /* valley, portrait, both mobs, arrow */
-        {93,0,227,29},    /* moon, motes */
-        {228,17,292,29},  /* skull and right lava */
-        {54,9,57,66}      /* left lava */
-    };
-    int t = convert(heat, 8), hills = convert(heat, 40);
-    int open = hills > 128 ? hills-128 : 0;
-    int left = 47 + (18*open >> 7), right = 43 + (10*open >> 7);
-    int cloud = t < 128 ? (op1_sin(clock_ms >> 2) * 6) >> 15 : 0;
-    int ash = t ? clock_ms / 100 % 12 : 0;
-    int changed = heat != last_heat || cloud != last_cloud || ash != last_ash;
-    op1_screen_regions(scr, moving, sizeof moving / sizeof *moving);
-    if (changed) {
-        last_heat = heat; last_cloud = cloud; last_ash = ash;
-        op1_screen_static_dirty(scr);
-    }
-    /* A changed frame may already have restored the old background.
-     * Repaint immediately; the next capture will store the new pixels. */
-    int capture = op1_screen_static(scr);
-    if (capture || changed) {
-        op1_screen_draw(scr, dt);
-        dust(t, ash);
-        if (t < 128) {
-            moonlight(t, cloud);
-            valley(heat, hills);
-        } else cavern(t, left, right);
-        if (capture) op1_screen_static_done(scr);
-    }
-    if (t < 128) moon(t, white);
-    else {
-        int glow = reveal(EMBER,t);
-        flow(55,10,left,10,340,glow);
-        flow(250,19,right,7,880,glow);
-        valley(heat, hills);
-    }
-}
-
 static void banks(int heat)
 {
-    int back = convert(heat, 46);
-    int moss = mix(0x00c583, RED, convert(heat, 91));
     int rock = mix(0x505270, 0x9f3044, convert(heat, 115));
-    int glint = mix(moss, mix(0xafffde, 0xffc66b, back), pulse >> 2);
-    TERRAIN(4,87,NEAR_BLOCK,glint,MEDIUM, 6,1,1,3,5);
-    PATH(0,0,moss,FINE, 8,83,10,86, UP, 13,86,16,81);
     TERRAIN(4,117,NEAR_BLOCK,rock,FINE, -2,1);
     TERRAIN(40,111,NEAR_BLOCK,rock,FINE, 1,1,1,3);
-    TERRAIN(220,111,NEAR_BLOCK,glint,MEDIUM, -4,-2,-1,-1,8);
-    TERRAIN(268,93,NEAR_BLOCK,moss,MEDIUM, 5,3);
     TERRAIN(226,123,NEAR_BLOCK,rock,FINE, -4,4);
     TERRAIN(286,117,NEAR_BLOCK,rock,FINE, 3,2);
+}
+
+static void highlights(int heat)
+{
+    int moss = mix(0x00c583, RED, convert(heat, 91));
+    int glint = mix(moss, mix(0xafffde, 0xffc66b, convert(heat,46)), pulse >> 2);
+    TERRAIN(4,87,NEAR_BLOCK,glint,MEDIUM, 6,1,1,3,5);
+    PATH(0,0,moss,FINE, 8,83,10,86, UP, 13,86,16,81);
+    TERRAIN(220,111,NEAR_BLOCK,glint,MEDIUM, -4,-2,-1,-1,8);
+    TERRAIN(268,93,NEAR_BLOCK,moss,MEDIUM, 5,3);
 }
 
 static void shore(int heat)
@@ -320,10 +281,16 @@ static void shore(int heat)
     PATH(276,94,water,MEDIUM, 0,0,0,26, UP, 8,0,8,26, UP, -6,26,16,26);
     flow(29,88,118,9,0,foam);
     flow(280,94,120,8,550,foam);
+    /* Draw over the bottom reflection, including its antialiased edge. */
+    line(40,153,64,153,FINE,mix(0x545674, 0xa33244, convert(heat,176)));
+}
+
+static void ground(int heat)
+{
     int near = convert(heat, 176), grass = mix(GREEN, RED, near);
     int earth = mix(0x545674, 0xa33244, near);
     TERRAIN(4,135,NEAR_BLOCK,grass,MEDIUM, 3,2);
-    PATH(0,0,earth,FINE, 34,141,34,147,40,147,40,153,64,153, UP, 70,153,70,147);
+    PATH(0,0,earth,FINE, 34,141,34,147,40,147,40,153, UP, 70,153,70,147);
     TERRAIN(70,147,NEAR_BLOCK,grass,MEDIUM, -1,-1,3);
     TERRAIN(220,141,NEAR_BLOCK,grass,MEDIUM, 4,2);
     PATH(0,0,earth,FINE, 256,147,256,153, UP, 292,153,292,147);
@@ -335,7 +302,73 @@ static void shore(int heat)
         PATH(296,147,grass,FINE, 0,0,0,-12, UP, 0,-5,4,-8);
         fill(23,127,6,3,RED); fill(25,125,2,2,RED);
         fill(293,132,6,3,RED); fill(295,130,2,2,RED);
+    }
+}
+
+/* Only bake layers whose color and geometry have stopped changing. These
+ * groups use the firmware's normal SVG shape cache. In particular we don't
+ * attach a region cache to T1: it used to rebuild and copy the whole panel
+ * on re-entry. During a crossfade the same C artwork supplies live colors. */
+enum { DAY, VALLEY, GREEN_BANK, RED_BANK, GRASS, ROCK, LAYER_COUNT };
+static const char *const layer_id[LAYER_COUNT] = {
+    "day", "valley", "green_bank", "red_bank", "grass", "rock"
+};
+static void *layer[LAYER_COUNT];
+static int visible;
+
+static void daylight(void)
+{
+    dust(0,0);
+    stars(0);
+}
+
+static void backdrop(void *scr, int dt, int heat, int white)
+{
+    int t = convert(heat,8), hills = convert(heat,40);
+    int bank = heat <= 115 ? GREEN_BANK : heat >= 179 ? RED_BANK : -1;
+    int land = heat <= 176 ? GRASS : heat >= 240 ? ROCK : -1;
+    int mask = 0;
+    if (!t) mask |= 1 << DAY;
+    if (!hills) mask |= 1 << VALLEY;
+    if (bank >= 0) mask |= 1 << bank;
+    if (land >= 0) mask |= 1 << land;
+    if (mask != visible) {
+        for (int i = 0; i < LAYER_COUNT; ++i)
+            if (layer[i]) op1_node_set_visible(layer[i], (mask >> i) & 1);
+        visible = mask;
+    }
+    /* At t=0 the same layers are always visible. The firmware can reuse
+     * that picture across page changes. Never cache a changing palette. */
+    if (!t) {
+        op1_screen_draw_cached(scr,dt,0);
+        if (!layer[DAY]) daylight();
     } else {
+        op1_screen_draw(scr,dt);
+        dust(t,clock_ms / 100 % 12);
+        if (t < 128) stars(t);
+        else {
+            int open = hills > 128 ? hills-128 : 0;
+            int left = 47 + (18*open >> 7), right = 43 + (10*open >> 7);
+            int hot = reveal(LAVA,t), glow = reveal(EMBER,t);
+            ceiling(t);
+            line(52,10,52,left,MEDIUM,hot); line(58,10,58,left,MEDIUM,hot);
+            line(247,19,247,right,MEDIUM,hot); line(253,19,253,right,MEDIUM,hot);
+            flow(55,10,left,10,340,glow);
+            flow(250,19,right,7,880,glow);
+        }
+    }
+    if (hills || !layer[VALLEY]) valley(heat,hills);
+    if (t < 128) {
+        clouds(t,(op1_sin(clock_ms >> 2) * 6) >> 15);
+        moon(t,white);
+    }
+    if (bank < 0 || !layer[bank]) banks(heat);
+    if (land < 0 || !layer[land]) ground(heat);
+}
+
+static void flames(int near)
+{
+    if (near >= 128) {
         int flame = reveal(EMBER,near);
         int h = clock_ms / 170 % 4;
         for (int i = 0; i < 2; ++i) {
@@ -459,8 +492,12 @@ static void portrait(int blue)
 {
     int y = 34 - lift;
     /* One outline per plane, with the blue concentrated in the shirt. */
-    fill(96,y+62,128,64+lift,BLACK);
-    fill(126,y-1,68,68,BLACK);
+    /* Mask just the five ledges that enter the silhouette and the sliver
+     * of Creeper behind the left sleeve. The rest is already black. */
+    fill(126,79,3,4,BLACK);
+    fill(96,y+62,14,64+lift,BLACK);
+    fill(218,109,6,4,BLACK);
+    fill(218,139,6,4,BLACK);
     PATH(160,y,BLUE,BOLD, -32,94,-62,94,-62,64,-32,64, UP, 32,94,62,94,62,64,32,64,
          UP, -32,76,-32,118,32,118,32,76,
          UP, -16,64,-16,71,-8,71,-8,77,8,77,8,71,16,71,16,64);
@@ -480,11 +517,11 @@ static void portrait(int blue)
 
 static void init(void *scr)
 {
-    (void)scr;
+    for (int i = 0; i < LAYER_COUNT; ++i) layer[i] = op1_find_node(scr,layer_id[i]);
+    visible = -1;
     for (int i = 0; i < OP1_VOICES; ++i) { previous[i] = sc_meter[i]; age[i] = 1000; }
     clock_ms = pulse = lift = 0;
     last_green = last_white = 0;
-    last_heat = -1;
 }
 
 /* Draw an intermediate frame between encoder detents. Keep first frame,
@@ -520,8 +557,9 @@ static void update(void *scr, int dt)
     int heat = (k[3] + 127) >> 7;
     int green = movement(k[1], &last_green), white = movement(k[2], &last_white);
     backdrop(scr,dt,heat,white);
-    banks(heat);
+    highlights(heat);
     shore(heat);
+    flames(convert(heat,176));
     creeper(green);
     archer(white);
     portrait((k[0] + 127) >> 7);

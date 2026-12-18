@@ -3,7 +3,7 @@
   "author": "Flan",
   "kind": "synth",
   "symbol": "ENGINE_sinecraft",
-  "sources": ["sinecraft.c", "sinecraft_screen.c"],
+  "sources": ["sinecraft.c", "sinecraft_screen.c", "sinecraft_dsp.S"],
   "defaults": [0, 0, 0, 0],
   "screen": {"svg": "sinecraft.svg", "symbol": "SCREEN_sinecraft"}
 }
