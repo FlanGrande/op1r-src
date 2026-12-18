@@ -72,11 +72,12 @@ static void sound_checks(void)
     Sound soft = hit(zero, 40);
     CHECK(soft.rms < pad.rms * 0.5 && soft.edge / soft.rms < pad.edge / pad.rms, "velocity gain or touch missing");
     Sound bell = hit(ice, 127);
-    CHECK(bell.edge / bell.rms > 1.08 * pad.edge / pad.rms, "chime missing partials");
+    CHECK(bell.edge / bell.rms > 2 * pad.edge / pad.rms, "chime missing bright upper modes");
     play(0, ice, 285);
     double drop = 20 * log10(play(0, ice, 60).rms / bell.rms);
     CHECK(drop < -8 && drop > -12, "C5 decay: %.2f dB per half second", drop);
-    CHECK(hit(glitch, 127).edge > pad.edge * 2, "no phase steps");
+    Sound crunch = hit(glitch, 127);
+    CHECK(crunch.edge / crunch.rms > 5 * pad.edge / pad.rms, "blue missing digital crunch");
     CHECK(hit(fuse, 127).edge > pad.edge * 2, "no hiss");
     Sound dark = hit(wall, 127);
     CHECK(dark.rms > 1000 && dark.edge < pad.edge * 1.5, "Nether should preserve body, soften harmonics");

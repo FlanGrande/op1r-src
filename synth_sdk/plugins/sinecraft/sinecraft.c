@@ -75,16 +75,29 @@ static void render(void *self, int16_t *out, const int16_t *params)
     int gain = c->gain * OP1_BLOCK, delta = level - c->gain;
     c->gain = level;
 
-    /* Soft unison beating, second/third harmonics, then a stretched bar
-     * at 4 + 1/16 times the root. Drop upper modes above the useful band. */
+    /* Above halfway, white brings up the stretched bar and its octave.
+     * Leave some shimmer after the strike. Fade out the octave as it
+     * approaches the output band edge (about 15 to 20 kHz). */
+    int bright = white > 16384 ? (white - 16384) * 2 : 0;
+    int shine = op1_mul16(bright, touch);
+    int pitch = OP1_PITCH_INC[0];
     int twin_gain = op1_mul16(pad, 2350 + (motion >> 6));
     int second = op1_mul16(pad, 950 + op1_mul16(touch, 500 + (ring >> 4)));
     int third = op1_mul16(pad, 260 + op1_mul16(touch, ring >> 5));
-    int bell = op1_mul16(white, op1_mul16(touch, 1050 + (ring >> 4)));
-    if (OP1_PITCH_INC[0] > 235000000) bell = 0;
-    if (OP1_PITCH_INC[0] > 320000000) third = 0;
-    if (OP1_PITCH_INC[0] > 480000000) second = 0;
-    int warp = op1_mul16(blue, 680 + (blue >> 4));
+    int bell = op1_mul16(white, op1_mul16(touch, 1050 + (ring >> 4)))
+             + op1_mul16(shine, 3000 + (ring >> 5));
+    int octave = op1_mul16(shine, 1300 + op1_mul16(ring, 2650));
+    if (pitch >= 120000000) octave = 0;
+    else if (pitch > 120000000 - (1 << 25)) octave = op1_mul16(octave, (120000000 - pitch) >> 10);
+    if (pitch > 235000000) bell = 0;
+    if (pitch > 320000000) third = 0;
+    if (pitch > 480000000) second = 0;
+    /* Trade some fundamental for the new partials rather than simply
+     * raising the output level. No trim where the modes are disabled. */
+    int root = 13500 - twin_gain - (octave >> 2) - (bell ? shine >> 5 : 0);
+    int grit = blue > 16384 ? (blue - 16384) * 2 : 0;
+    int warp = op1_mul16(blue, 680 + (blue >> 4)) + (grit >> 5);
+    int crush = op1_mul16(grit, grit);
     /* A little extra air every few blocks. Filter the same noise at two
      * rates and subtract to isolate the fuse from the body of the note. */
     c->spark -= c->spark >> 3;
@@ -107,13 +120,19 @@ static void render(void *self, int16_t *out, const int16_t *params)
         bar += 4u * step + (step >> 4);
         int p = ph >> 19;
         int h2 = op1_sin_q(sin, p * 2);
-        /* Quantize the phase modulator, not the sample. Increasing blue
-         * moves the carrier through the steps without detuning the note. */
+        /* Blue pushes the modulator from 17 steps toward five. */
         int stair = ((h2 + 2048) >> 12) * 4096;
-        int y = op1_mul16(13500 - twin_gain, op1_sin_q(sin, p + op1_mul16(warp, stair)))
+        int coarse = ((h2 + 8192) >> 14) * 16384;
+        stair += op1_mul16(coarse - stair, grit);
+        int y = op1_mul16(root, op1_sin_q(sin, p + op1_mul16(warp, stair)))
               + op1_mul16(twin_gain, op1_sin_q(sin, twin >> 19))
               + op1_mul16(second, h2) + op1_mul16(third, op1_sin_q(sin, p * 3))
               + op1_mul16(bell, op1_sin_q(sin, bar >> 19));
+        if (octave) y += op1_mul16(octave, op1_sin_q(sin, bar >> 18));
+        /* Blend in 4-bit amplitude steps before gain so quiet notes and
+         * the end of the chime keep their dynamics. */
+        int crushed = ((y + 2048) >> 12) * 4096;
+        y += op1_mul16(crushed - y, crush);
         gain += delta;
         y = op1_mul16(y, gain >> 7);
         /* Keep fractional residue in both poles so even the darkest tail
