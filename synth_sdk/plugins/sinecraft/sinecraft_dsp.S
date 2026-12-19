@@ -55,21 +55,10 @@
     W[I1++] = R2.L;
 .endm
 
-/* R7 detuned phase, R6 sub phase, R5 fourth|twin, R4 bar|fifth. Keep both
+/* R7 detuned phase, R6 sub phase, R5 fourth|twin, R4 fifth. Keep both
  * phases current across timbre changes, including per-sample glide.
- * On a steady block R0/R1 are the two constant phase increments. With just
- * the chime sounding, advance the twin once and use R7/R0 for the bar. */
-.macro PARTIALS modes, steady, solo=0
-.if \solo
-    R0 <<= 7;
-    R7 = R7 + R0 (NS);
-    [P3 + 8] = R7;
-    R7 = SC_BAR;
-    R0 = R7;
-    R7 *= R6;
-    R0 *= R1;
-    R5 = R4 >> 16;
-.endif
+ * On a steady block R0/R1 are the two constant phase increments. */
+.macro PARTIALS modes, steady
     P0 = 128;
     LSETUP (.Lmix_b\@, .Lmix_e\@) LC0 = P0;
 .Lmix_b\@:
@@ -97,7 +86,7 @@
     P1 = R1;
     P1 = P4 + (P1 << 1);
 .endif
-.if \modes && !\solo
+.if \modes
     /* Unsigned low 32 bits of each product, then top 13 bits. */
     R3 = SC_FOURTH;
     R3 *= R6;
@@ -112,24 +101,11 @@
     R3.H = W[P2];
     P0 = R2;
     P0 = P4 + (P0 << 1);
-.if \modes == 3
-    R2 = SC_BAR;
-    R2 *= R6;
-    R2 >>= 19;
-    P1 = R2;
-    P1 = P4 + (P1 << 1);
-.endif
     R3.H = R3.H * R5.H, R3.L = R3.L * R5.L (T);
     R3.L = R3.L + R3.H (NS) || R2.L = W[P0] || NOP;
-.if \modes == 3
-    R2.H = W[P1];
-    R2.H = R2.H * R4.H, R2.L = R2.L * R4.L (T);
-    R2.L = R2.L + R2.H (NS);
-.else
     R2.L = R2.L * R4.L (T);
-.endif
     R3.L = R3.L + R2.L (NS) || R2.L = W[I1++] || NOP;
-.elseif \modes == 1 && !\solo
+.elseif \modes == 1
     R3.L = W[P1];
     R3.H = W[P2];
     R3.H = R3.H * R5.H, R3.L = R3.L * R5.L (T);
@@ -182,6 +158,66 @@
 .Lskip_pair\@:
 .endm
 
+/* R6/R3 phase and step, R5/R4 gain and step. Shared by the pre-crush
+ * bars and the post-crush mallet and resonance passes. */
+.macro RAMP
+    P0 = 128;
+    LSETUP (.Lsteady_b\@, .Lsteady_e\@) LC0 = P0;
+.Lsteady_b\@:
+    R6 = R6 + R3 (NS) || R2.L = W[I1++] || NOP;
+    R0 = R6 >> 19;
+    P1 = R0;
+    P1 = P4 + (P1 << 1);
+    R5 = R5 + R4 (NS);
+    R1 = R5 >>> 7 || R0.L = W[P1] || NOP;
+    R0.L = R0.L * R1.L (T);
+    R0.L = R0.L + R2.L (S);
+.Lsteady_e\@:
+    W[I2++] = R0.L;
+.endm
+
+/* R7 initial sub phase, R3 ratio. The high strike and the extra
+ * resonance of the lower bars vanish independently. */
+.macro BAR
+    R0 = R5 | R4;
+    CC = R0 == 0;
+    IF CC JUMP .Lskip_bar\@;
+    R0 = [SP];
+    I1 = R0;
+    I2 = R0;
+    /* Reuse the pitch scan: one multiply per block for steady notes. */
+    R0 = [SP + 4];
+    CC = R0 < 0;
+    IF CC JUMP .Lbar_glide\@;
+    R6 = R7;
+    R6 *= R3;
+    R3 *= R0;
+    RAMP
+    JUMP .Lskip_bar\@;
+.Lbar_glide\@:
+    R0 = [P5 + 4];
+    I0 = R0;
+    R6 = R7;
+    P0 = 128;
+    LSETUP (.Lbar_b\@, .Lbar_e\@) LC0 = P0;
+.Lbar_b\@:
+    R0 = [I0++];
+    R0 = R0 >> SC_SUB_SHIFT || R2.L = W[I1++] || NOP;
+    R6 = R6 + R0 (NS);
+    R0 = R6;
+    R0 *= R3;
+    R0 >>= 19;
+    P1 = R0;
+    P1 = P4 + (P1 << 1);
+    R5 = R5 + R4 (NS);
+    R1 = R5 >>> 7 || R0.L = W[P1] || NOP;
+    R0.L = R0.L * R1.L (T);
+    R0.L = R0.L + R2.L (S);
+.Lbar_e\@:
+    W[I2++] = R0.L;
+.Lskip_bar\@:
+.endm
+
 /* R7 gain Q22, R6 delta, R2 -crush. Signed low 12 bits are y - crushed. */
 .macro SHAPE crush
     P0 = 128;
@@ -200,7 +236,8 @@
     W[I2++] = R0.L;
 .endm
 
-/* void sc_tone(Voice *v, int16_t *out, const Tone *k) */
+/* int sc_tone(Voice *v, int16_t *out, const Tone *k): return the steady
+ * /512 step or -1. The resonator reuses this scan. */
     .align 4
     .global _sc_tone
     .type _sc_tone, STT_FUNC
@@ -277,25 +314,23 @@ _sc_tone:
     CC = R0 == R1;
     IF !CC JUMP .Lglide;
     R1 = R0 >> SC_SUB_SHIFT;
+    /* P3 now holds the voice; its stack slot can hold the /512 step. */
+    [SP + 4] = R1;
     R0 = R0 + R1;
     CC = R4 == 0;
     IF CC JUMP .Llow;
-    R3 = R4.L (Z);
-    R3 = R3 | R5;
-    CC = R3 == 0;
-    IF CC JUMP .Lsolo;
-    R3 = R4 >> 16;
-    CC = R3 == 0;
-    IF !CC JUMP .Lchime;
     PARTIALS 2, 1
     JUMP .Lshape;
-.Lchime:
-    PARTIALS 3, 1
-    JUMP .Lshape;
-.Lsolo:
-    PARTIALS 0, 1, 1
-    JUMP .Lsave_sub;
 .Llow:
+    CC = R5 == 0;
+    IF !CC JUMP .Ltwin;
+    /* Full white: no twin or piano strings, advance both phases once. */
+    R0 <<= 7;
+    R1 <<= 7;
+    R7 = R7 + R0 (NS);
+    R6 = R6 + R1 (NS);
+    JUMP .Lshape;
+.Ltwin:
     R3 = R5 >> 16;
     CC = R3 == 0;
     IF !CC JUMP .Lfourth;
@@ -305,11 +340,10 @@ _sc_tone:
     PARTIALS 1, 1
     JUMP .Lshape;
 .Lglide:
+    R0 = -1;
+    [SP + 4] = R0;
     R0 = [P5 + 4];
     I0 = R0;
-    R0 = R4 >> 16;
-    CC = R0 == 0;
-    IF !CC JUMP .Lglide_chime;
     CC = R4 == 0;
     IF !CC JUMP .Lglide_fifth;
     R0 = R5 >> 16;
@@ -322,22 +356,26 @@ _sc_tone:
     JUMP .Lshape;
 .Lglide_fifth:
     PARTIALS 2, 0
-    JUMP .Lshape;
-.Lglide_chime:
-    PARTIALS 3, 0
 .Lshape:
     [P3 + 8] = R7;
-.Lsave_sub:
     R7 = [P3 + 12];
     [P3 + 12] = R6;
     R5 = [P5 + 40];
     PAIR SC_SIXTH, SC_SEVENTH
     R5 = [P5 + 44];
     PAIR SC_LOW_ROOT, SC_LOW_OCTAVE
+    R5 = [P5 + 48];
+    R4 = [P5 + 52];
+    R3 = [P5 + 64];
+    BAR
+    R5 = [P5 + 56];
+    R4 = [P5 + 60];
+    R3 = SC_BELL;
+    BAR
     R0 = [SP++];
     I1 = R0;
     I2 = R0;
-    SP += 4;
+    P3 = [SP++];
     R7 = [P5 + 24];
     R6 = [P5 + 28];
     R2 = [P5 + 32];
@@ -349,12 +387,72 @@ _sc_tone:
 .Lcrush:
     SHAPE 1
 .Ldone:
+    R0 = P3;
     L2 = [SP++];
     L1 = [SP++];
     L0 = [SP++];
     (R7:4, P5:3) = [SP++];
     RTS;
     .size _sc_tone, .-_sc_tone
+
+/* void sc_layers(const Layer *modes, int16_t *out, const int16_t *sin, int count)
+ * Per layer R6/R3 phase and step (or glide multiplier), R5/R4 gain and
+ * step. Read exactly one block, including for halfword-aligned output. */
+    .align 4
+    .global _sc_layers
+    .type _sc_layers, STT_FUNC
+_sc_layers:
+    R3 = [SP + 12];
+    [--SP] = (R7:4, P5:3);
+    [--SP] = L0;
+    [--SP] = L1;
+    [--SP] = L2;
+    R7 = R3;
+    P5 = R0;
+    P4 = R2;
+    P3 = R1;
+    R0 = 0;
+    L0 = R0;
+    L1 = R0;
+    L2 = R0;
+.Llayer:
+    I1 = P3;
+    I2 = P3;
+    R6 = [P5++];
+    R3 = [P5++];
+    R5 = [P5++];
+    R4 = [P5++];
+    R0 = [P5++];
+    CC = R0 == 0;
+    IF !CC JUMP .Llayer_glide;
+    RAMP
+    JUMP .Llayer_end;
+.Llayer_glide:
+    I0 = R0;
+    P0 = 128;
+    LSETUP (.Llayer_gb, .Llayer_ge) LC0 = P0;
+.Llayer_gb:
+    R6 = [I0++];
+    R6 *= R3;
+    R0 = R6 >> 19 || R2.L = W[I1++] || NOP;
+    P1 = R0;
+    P1 = P4 + (P1 << 1);
+    R5 = R5 + R4 (NS);
+    R1 = R5 >>> 7 || R0.L = W[P1] || NOP;
+    R0.L = R0.L * R1.L (T);
+    R0.L = R0.L + R2.L (S);
+.Llayer_ge:
+    W[I2++] = R0.L;
+.Llayer_end:
+    R7 += -1;
+    CC = R7 == 0;
+    IF !CC JUMP .Llayer;
+    L2 = [SP++];
+    L1 = [SP++];
+    L0 = [SP++];
+    (R7:4, P5:3) = [SP++];
+    RTS;
+    .size _sc_layers, .-_sc_layers
 
 /* void sc_hiss(Voice *v, int16_t *out, int hiss, int gain, int delta)
  * Flip bit 31 at the boundaries: an odd LCG multiplier preserves that

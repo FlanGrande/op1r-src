@@ -43,9 +43,9 @@ static Sound hit(const int16_t *k, int velocity)
 enum { WINDOW = 16 * OP1_BLOCK, TAIL_BLOCK = 220 };
 typedef struct { int16_t onset[WINDOW], body[WINDOW], tail[WINDOW]; } Note;
 
-static void capture(Note *take, const int16_t *k, int velocity)
+static void capture(Note *take, int midi, const int16_t *k, int velocity)
 {
-    note(0, 72, velocity, k);
+    note(0, midi, velocity, k);
     int16_t *windows[] = {take->onset, take->body, take->tail};
     const int skip[] = {0, 64, TAIL_BLOCK - 96};
     for (int i = 0; i < 3; i++) {
@@ -93,6 +93,38 @@ static void register_checks(void)
     }
 }
 
+/* Check articulation independently of velocity gain, before T2 or effects. */
+static double early_fraction(int midi, int velocity)
+{
+    note(0, midi, velocity, zero);
+    Sound onset = play(0, zero, 8);
+    play(0, zero, 64);
+    return onset.rms / play(0, zero, 32).rms;
+}
+
+static void piano_checks(void)
+{
+    CHECK(early_fraction(71, 127) > 1.5 * early_fraction(64, 127), "B4 should speak sooner than E4");
+    CHECK(early_fraction(69, 127) > early_fraction(69, 40), "soft strike needs a gentler attack");
+
+    /* B3's octave leads the fundamental. Rapid changes in their balance
+     * must not introduce clicks at render boundaries. */
+    int16_t x[WINDOW];
+    note(0, 59, 127, zero);
+    for (int n = 0; n < WINDOW; n += OP1_BLOCK)
+        ENGINE_sinecraft.render(OP1_VOICE(0), x + n, zero);
+    CHECK(partial(x, 59, 2) > partial(x, 59, 1), "B3 missing leading octave");
+    for (int block = 16; block < 40; ++block) {
+        int last = x[WINDOW-1];
+        ENGINE_sinecraft.render(OP1_VOICE(0), x + WINDOW-OP1_BLOCK, zero);
+        int a = x[WINDOW-OP1_BLOCK], b = x[WINDOW-OP1_BLOCK+1];
+        CHECK(abs(last - 2*a + b) < 180, "B3 discontinuity at block %d", block);
+    }
+    for (int n = 0; n < WINDOW; n += OP1_BLOCK)
+        ENGINE_sinecraft.render(OP1_VOICE(0), x + n, zero);
+    CHECK(partial(x, 59, 2) < .55 * partial(x, 59, 1), "B3 body failed to emerge");
+}
+
 static void check_blend(const int16_t *x, const int16_t *a, const int16_t *b, double mix)
 {
     double err = 0, power = 0;
@@ -106,19 +138,38 @@ static void check_blend(const int16_t *x, const int16_t *a, const int16_t *b, do
     CHECK(err < .0004 * power, "mix %.2f: %.1f%% RMS crossfade error", mix, 100 * sqrt(err / power));
 }
 
+/* The tap and the stretched double octave both start early, but only the
+ * latter rings on. At C5 the strike leads a slowly rising root. */
+static void chime_checks(void)
+{
+    Note low, mid, high;
+    capture(&low, 60, chime, 127);
+    capture(&mid, 72, chime, 127);
+    capture(&high, 83, chime, 127);
+    CHECK(partial(low.onset, 60, 4.0625) > .2 * partial(low.onset, 60, 1) &&
+          mode(mid.onset, 4.0625) > .16 * mode(mid.onset, 1) && mode(mid.tail, 4.0625) > 550,
+          "missing stretched double octave");
+    CHECK(mode(mid.onset, 2.773) > 1200 && mode(mid.onset, 3.32) > 650 &&
+          mode(mid.body, 2.773) + mode(mid.body, 3.32) < 60, "missing or sustained wood contact");
+    CHECK(mode(mid.onset, 1) < .75 * mode(mid.body, 1) &&
+          partial(high.onset, 83, 1) > .84 * partial(high.body, 83, 1), "chime attack lost register response");
+    CHECK(partial(high.onset, 83, 6.585) > .28 * partial(high.onset, 83, 1) &&
+          partial(high.tail, 83, 1) < .6 * partial(low.tail, 60, 1), "short bars should strike brighter and fade faster");
+}
+
 static void morph_checks(void)
 {
     Note piano, bell, synth, other;
-    capture(&piano, zero, 127);
-    capture(&bell, chime, 127);
-    capture(&synth, nether, 127);
-    capture(&other, chime, 40);
+    capture(&piano, 72, zero, 127);
+    capture(&bell, 72, chime, 127);
+    capture(&synth, 72, nether, 127);
+    capture(&other, 72, chime, 40);
     CHECK(mode(piano.tail, 1) > .9 * mode(piano.body, 1) && mode(piano.body, 5) < 100,
           "expected sustained, soft treble strings");
     double strike = mode(bell.onset, 6.57);
-    CHECK(strike > .12 * mode(bell.onset, 1) && mode(bell.tail, 6.57) < .06 * strike &&
-          mode(bell.tail, 1) > 5500 && mode(bell.body, 2) < .03 * mode(bell.body, 1),
-          "chime needs a short upper mode and ringing root");
+    CHECK(strike > .35 * mode(bell.onset, 1) && mode(bell.tail, 6.57) < .06 * strike &&
+          mode(bell.tail, 1) > 5500 && mode(bell.body, 2) > .13 * mode(bell.body, 1) &&
+          mode(bell.body, 2) < .22 * mode(bell.body, 1), "chime lost strike or companion octave");
     CHECK(strike / mode(bell.onset, 1) > 1.5 * mode(other.onset, 6.57) / mode(other.onset, 1),
           "harder chime hit should excite more upper modes");
     CHECK(mode(synth.onset, 1) < .65 * mode(synth.tail, 1) && mode(synth.body, 2) > 7500 &&
@@ -128,7 +179,7 @@ static void morph_checks(void)
         for (int i = 1; i < 4; ++i) {
             int16_t k[8] = {0};
             k[knob] = MAX * i / 4;
-            capture(&other, k, 127);
+            capture(&other, 72, k, 127);
             check_blend(other.onset, piano.onset, end->onset, i * .25);
             check_blend(other.body, piano.body, end->body, i * .25);
             check_blend(other.tail, piano.tail, end->tail, i * .25);
@@ -137,7 +188,7 @@ static void morph_checks(void)
     /* The two endpoints must coexist even through full phase bend/crush. */
     for (int blue = 0; blue <= MAX; blue += MAX) {
         int16_t k[8] = {blue, 0, MAX, MAX};
-        capture(&other, k, 127);
+        capture(&other, 72, k, 127);
         CHECK(mode(other.onset, 6.57) > .3 * strike, "blue %d buried chime strike", blue);
         CHECK(mode(other.body, 2) > 3500 && mode(other.tail, 2) > 2200, "blue %d buried synth octave", blue);
         if (!blue) {
@@ -191,7 +242,7 @@ static void sound_checks(void)
     Sound bell = hit(chime, 127);
     play(0, chime, 285);
     double drop = 20 * log10(play(0, chime, 60).rms / bell.rms);
-    CHECK(drop < -8 && drop > -11, "C5 decay: %.2f dB per half second", drop);
+    CHECK(drop < -10.4 && drop > -12.4, "C5 decay: %.2f dB per half second", drop);
     for (int w = 0; w <= MAX; w += MAX) for (int r = 0; r <= MAX; r += MAX) {
         int16_t k[8] = {MAX, 0, w, r};
         Sound crunch = hit(k, 127);
@@ -234,7 +285,7 @@ static void transition_check(void)
             for (int n = 0; n < OP1_BLOCK; ++n) hash = (hash ^ (uint16_t)out[n]) * 16777619u;
         }
     }
-    CHECK(hash == 0x6f3772c8u, "timbre transition audio changed: %08x", hash);
+    CHECK(hash == 0x896a7dbdu, "timbre transition audio changed: %08x", hash);
 }
 
 static void frame(const int16_t *k, const char *label, int preview)
@@ -307,6 +358,8 @@ int main(int argc, char **argv)
     pt_init();
     sound_checks();
     register_checks();
+    piano_checks();
+    chime_checks();
     morph_checks();
     transition_check();
     screen_checks(argc > 1 && !strcmp(argv[1], "render"));

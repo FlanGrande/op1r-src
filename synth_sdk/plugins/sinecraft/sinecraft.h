@@ -5,7 +5,7 @@
 /* One phase at 1/512 pitch: chime mode + stretched string harmonics.
  * The unison string runs one part in 512 sharp. Shared with sinecraft_dsp.S. */
 #define SC_SUB_SHIFT 9
-#define SC_BAR 3363
+#define SC_BELL 2080
 #define SC_FOURTH 2053
 #define SC_FIFTH 2570
 #define SC_SIXTH 3092
