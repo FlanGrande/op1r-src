@@ -70,13 +70,13 @@ static double partial(const int16_t *x, int midi, double ratio)
 
 static double mode(const int16_t *x, double ratio) { return partial(x, 72, ratio); }
 
-/* In the low register, the octave can be stronger than the fundamental.
- * In the treble it recedes as the hammer settles, without fading the key. */
+/* Carry the felt attack into both extremes. Keep the root in front in
+ * the bass, and an audible octave behind the root in the treble. */
 static void register_checks(void)
 {
     int16_t x[WINDOW];
-    const int keys[] = {42, 60, 66, 69};
-    for (int i = 0; i < 4; ++i) {
+    const int keys[] = {42, 48, 60, 66, 69, 72, 84, 96, 108};
+    for (unsigned i = 0; i < sizeof keys / sizeof *keys; ++i) {
         int midi = keys[i];
         note(0, midi, 127, zero);
         play(0, zero, 12);
@@ -87,9 +87,42 @@ static void register_checks(void)
         for (int n = 0; n < WINDOW; n += OP1_BLOCK)
             ENGINE_sinecraft.render(OP1_VOICE(0), x + n, zero);
         double held = partial(x, midi, 2) / partial(x, midi, 1);
-        if (midi == 42) CHECK(held > 1.2, "bass octave too weak: %.2f", held);
+        CHECK(held > .12 && held < .8, "piano %d: octave/root %.2f", midi, held);
         if (midi == 60) CHECK(held > .3 && held < .6, "middle C octave: %.2f", held);
-        if (midi >= 66) CHECK(held < .16 && early > 1.4 * held, "hammer %.2f -> %.2f", early, held);
+        if (midi >= 66) CHECK(early > 1.3 * held, "hammer %d: %.2f -> %.2f", midi, early, held);
+    }
+}
+
+/* The fifth harmonic carries the full-blue sound until it leaves the
+ * output band. At that point there must still be a strong audible root.
+ * Check the chime's own envelope with T2 held open, and compare beat
+ * depth on short windows so fast treble beating can't average out. */
+static void octave_checks(void)
+{
+    int16_t x[WINDOW];
+    for (int midi = 36; midi <= 108; midi += 12) {
+        note(0, midi, 127, glitch);
+        play(0, glitch, 120);
+        for (int n = 0; n < WINDOW; n += OP1_BLOCK)
+            ENGINE_sinecraft.render(OP1_VOICE(0), x + n, glitch);
+        CHECK(partial(x, midi, midi < 108 ? 5 : 1) > 5300, "weak glitch at %d", midi);
+
+        note(0, midi, 127, chime);
+        play(0, chime, 32);
+        double onset = play(0, chime, 60).rms;
+        play(0, chime, 285);
+        double drop = 20 * log10(play(0, chime, 60).rms / onset);
+        CHECK(onset > 4800 && drop < -6 && drop > -19, "chime %d: %.0f, %.1f dB", midi, onset, drop);
+
+        note(0, midi, 127, nether);
+        play(0, nether, 100);
+        double lo = MAX, hi = 0;
+        for (int i = 0; i < 32; ++i) {
+            double rms = play(0, nether, 30).rms;
+            if (rms < lo) lo = rms;
+            if (rms > hi) hi = rms;
+        }
+        CHECK(hi > lo * 1.35 && lo > 3700, "Nether %d: beat range %.0f..%.0f", midi, lo, hi);
     }
 }
 
@@ -164,8 +197,9 @@ static void morph_checks(void)
     capture(&bell, 72, chime, 127);
     capture(&synth, 72, nether, 127);
     capture(&other, 72, chime, 40);
-    CHECK(mode(piano.tail, 1) > .9 * mode(piano.body, 1) && mode(piano.body, 5) < 100,
-          "expected sustained, soft treble strings");
+    CHECK(mode(piano.tail, 1) > .9 * mode(piano.body, 1) &&
+          mode(piano.body, 5) > 150 && mode(piano.body, 5) < .05 * mode(piano.body, 1),
+          "expected sustained strings and a quiet fifth harmonic");
     double strike = mode(bell.onset, 6.57);
     CHECK(strike > .35 * mode(bell.onset, 1) && mode(bell.tail, 6.57) < .06 * strike &&
           mode(bell.tail, 1) > 5500 && mode(bell.body, 2) > .13 * mode(bell.body, 1) &&
@@ -285,7 +319,7 @@ static void transition_check(void)
             for (int n = 0; n < OP1_BLOCK; ++n) hash = (hash ^ (uint16_t)out[n]) * 16777619u;
         }
     }
-    CHECK(hash == 0x896a7dbdu, "timbre transition audio changed: %08x", hash);
+    CHECK(hash == 0x1391e875u, "timbre transition audio changed: %08x", hash);
 }
 
 static void frame(const int16_t *k, const char *label, int preview)
@@ -358,6 +392,7 @@ int main(int argc, char **argv)
     pt_init();
     sound_checks();
     register_checks();
+    octave_checks();
     piano_checks();
     chime_checks();
     morph_checks();

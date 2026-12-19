@@ -82,6 +82,8 @@
     R6 = R6 + R1 (NS);
     R1 = R1 + R0;
     R7 = R7 + R1 (NS);
+    R1 = [P5 + 72];
+    R7 = R7 + R1 (NS);
     R1 = R7 >> 19;
     P1 = R1;
     P1 = P4 + (P1 << 1);
@@ -121,7 +123,7 @@
 
 /* Optional string and synth pairs. R7 retains the block's starting /512
  * phase for both passes. Use the pitch vector even on a one-sample glide. */
-.macro PAIR a, b
+.macro PAIR a, b, spread=0
     CC = R5 == 0;
     IF CC JUMP .Lskip_pair\@;
     R0 = [SP];
@@ -130,12 +132,32 @@
     R0 = [P5 + 4];
     I0 = R0;
     R6 = R7;
+.if \spread
+    R3 = [P5 + 68];
+    R4 = [P5 + 72];
+.else
     R3 = \a;
     R4 = \b;
+.endif
     P0 = 128;
     LSETUP (.Lpair_b\@, .Lpair_e\@) LC0 = P0;
 .Lpair_b\@:
     R0 = [I0++];
+.if \spread
+    /* root - 3*spread; double that and subtract another spread for
+     * the octave. The /512 phasor itself must stay exact for chimes. */
+    R0 = R0 >> SC_SUB_SHIFT;
+    R6 = R6 + R0 (NS);
+    R3 = R3 + R4 (NS);
+    R0 = R6 << SC_SUB_SHIFT;
+    R1 = R6 + R3 (NS);
+    R0 = R0 + R1 (NS);
+    R2 = R1 << 2;
+    R0 = R0 - R2 (NS);
+    R2 = R0 << 1;
+    R1 = R2 - R1 (NS);
+    R0 = R0 >> 19 || R2.L = W[I1++] || NOP;
+.else
     R0 = R0 >> SC_SUB_SHIFT || R2.L = W[I1++] || NOP;
     R6 = R6 + R0 (NS);
     R0 = R6;
@@ -143,6 +165,7 @@
     R0 *= R3;
     R1 *= R4;
     R0 >>= 19;
+.endif
     P1 = R0;
     R1 >>= 19;
     P2 = R1;
@@ -317,6 +340,8 @@ _sc_tone:
     /* P3 now holds the voice; its stack slot can hold the /512 step. */
     [SP + 4] = R1;
     R0 = R0 + R1;
+    R2 = [P5 + 72];
+    R0 = R0 + R2 (NS);
     CC = R4 == 0;
     IF CC JUMP .Llow;
     PARTIALS 2, 1
@@ -363,7 +388,7 @@ _sc_tone:
     R5 = [P5 + 40];
     PAIR SC_SIXTH, SC_SEVENTH
     R5 = [P5 + 44];
-    PAIR SC_LOW_ROOT, SC_LOW_OCTAVE
+    PAIR SC_LOW_ROOT, SC_LOW_OCTAVE, 1
     R5 = [P5 + 48];
     R4 = [P5 + 52];
     R3 = [P5 + 64];

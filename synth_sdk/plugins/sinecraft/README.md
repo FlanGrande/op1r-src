@@ -45,6 +45,8 @@ The piano moves through three register-specific stages: felt contact, string blo
 
 For Skeleton, try C4, C5 and B5 with white at maximum and the other knobs at zero. Listen for the longer low bar, the slower rise of C5 after the initial tap, and the short, bright B5. The mallet contact fades in the first fraction of a second; the closely spaced resonances keep moving as the note fades. Keep T2 attack short and sustain high to hear the full chime decay.
 
+To check the octave response, play the same phrase at the same velocity from C2 through C6. The piano keeps its root under the bass hammer and a softer octave behind the treble. Nether limits the speed of the beating as you go higher. At the top of the keyboard, Skeleton shifts strike energy into the lower mallet modes, and Herobrine uses shallower phase steps to keep the note audible when its fifth harmonic leaves the output band.
+
 ## Build and check
 
 From `synth_sdk/`:
