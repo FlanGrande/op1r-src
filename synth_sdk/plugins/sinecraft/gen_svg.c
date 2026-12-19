@@ -56,8 +56,10 @@ int main(int argc, char **argv)
     daylight(); emit(f, DAY);
     valley(0,0); emit(f, VALLEY);
     banks(0); emit(f, GREEN_BANK);
-    banks(256); emit(f, RED_BANK);
     ground(0); emit(f, GRASS);
+    /* Keep the resting pose between the two Nether-only groups. */
+    banks(256); emit(f, RED_BANK);
+    creeper(0); emit(f, REST_CREEPER);
     ground(256); emit(f, ROCK);
     fputs("</svg>\n", f);
     return fclose(f) != 0;

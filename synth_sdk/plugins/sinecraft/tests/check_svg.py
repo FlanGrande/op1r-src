@@ -8,6 +8,9 @@ import xml.etree.ElementTree as ET
 
 def check(svg, label):
     root = ET.fromstring(svg)
+    groups = [node.get('id') for node in root if node.tag.endswith('}g')]
+    if groups != ['day', 'valley', 'green_bank', 'grass', 'red_bank', 'rest_creeper', 'rock']:
+        raise SystemExit(f'{label}: unexpected cache prefix order: {groups}')
     for element in root.iter():
         tag = element.tag.split('}')[-1]
         if tag not in ('rect', 'line'):

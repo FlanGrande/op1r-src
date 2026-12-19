@@ -348,9 +348,9 @@ static void ground(int heat)
  * groups use the firmware's normal SVG shape cache. In particular we don't
  * attach a region cache to T1: it used to rebuild and copy the whole panel
  * on re-entry. During a crossfade the same C artwork supplies live colors. */
-enum { DAY, VALLEY, GREEN_BANK, RED_BANK, GRASS, ROCK, LAYER_COUNT };
+enum { DAY, VALLEY, GREEN_BANK, GRASS, RED_BANK, REST_CREEPER, ROCK, LAYER_COUNT };
 static const char *const layer_id[LAYER_COUNT] = {
-    "day", "valley", "green_bank", "red_bank", "grass", "rock"
+    "day", "valley", "green_bank", "grass", "red_bank", "rest_creeper", "rock"
 };
 static void *layer[LAYER_COUNT];
 static int visible;
@@ -371,9 +371,15 @@ static void nether_static(void *scr)
     ledge(256);
 }
 
-static void backdrop(void *scr, int dt, int heat, int hills, int white)
+static void resting_skeleton(void *scr);
+static void creeper(int amount);
+
+static int backdrop(void *scr, int dt, int heat, int hills, int green, int white)
 {
     int t = convert(heat,8);
+    int cached_day = !t && layer[DAY] && layer[VALLEY] && layer[RED_BANK] &&
+                     layer[REST_CREEPER] && layer[ROCK];
+    int resting = !t && !white;
     /* The far ledge is the last cached colour to settle (46 + 64). */
     int cached_nether = heat >= 110 && layer[GREEN_BANK];
     int bank = heat <= 115 ? GREEN_BANK : heat >= 179 ? RED_BANK : -1;
@@ -383,15 +389,23 @@ static void backdrop(void *scr, int dt, int heat, int hills, int white)
     if (!hills) mask |= 1 << VALLEY;
     if (bank >= 0) mask |= 1 << bank;
     if (land >= 0) mask |= 1 << land;
+    if (cached_day && !green) mask |= 1 << REST_CREEPER;
     if (mask != visible) {
         for (int i = 0; i < LAYER_COUNT; ++i)
             if (layer[i]) op1_node_set_visible(layer[i], (mask >> i) & 1);
         visible = mask;
     }
-    /* At t=0 the same layers are always visible. The firmware can reuse
-     * that picture across page changes. Never cache a changing palette. */
+    /* Cache keys use the first live node, not visibility or the callback.
+     * The two hidden Nether groups bracket the resting Creeper, giving
+     * two stops on either side of it. Rebuild only on crossing zero. */
     if (!t) {
-        op1_screen_draw_cached(scr,dt,0);
+        void *live = 0;
+        if (cached_day) {
+            if (green) live = layer[white ? RED_BANK : REST_CREEPER];
+            else if (white) live = layer[ROCK];
+            if (resting) op1_screen_cached_extra(resting_skeleton);
+        }
+        op1_screen_draw_cached(scr,dt,live);
         if (!layer[DAY]) daylight();
     } else {
         /* op1r keys its cache by (screen, first live SVG node). The bank
@@ -417,12 +431,16 @@ static void backdrop(void *scr, int dt, int heat, int hills, int white)
     }
     if (cached_nether) { basalt_left(256); bridge(256); fungi(convert(heat,76)); }
     else if (hills || !layer[VALLEY]) valley(heat,hills);
+    /* No SVG in the desktop demo. Keep the same order around the clouds. */
+    if (resting && !cached_day) resting_skeleton(scr);
     if (t < 128) {
         clouds(t,(op1_sin(clock_ms >> 2) * 6) >> 15);
-        moon(t,white);
+        if (!resting) moon(t,white);
     }
     if (bank < 0 || !layer[bank]) banks(heat);
     if (land < 0 || !layer[land]) ground(heat);
+    if (!cached_day && !green && hills < 128) creeper(0);
+    return resting;
 }
 
 static void flames(int near)
@@ -442,7 +460,6 @@ static void flames(int near)
 
 static void creeper(int amount)
 {
-    if (!amount) return;
     /* One fractional unit for the entire 8x8 mask, including the face.
      * Never round the eyes independently of the head. */
     int u = travel(2,6,amount);
@@ -604,12 +621,19 @@ static void arrow(int pos)
     }
 }
 
-static void archer(int amount)
+enum { BONE = 0xbbc3d4 };
+
+/* Only the top of the skull crosses a drifting cloud (down to y=27).
+ * Redraw that strip over the cloud without erasing the cached eyes at y=30. */
+static void skull_top(int c, int height)
 {
-    int c = mix(0xbbc3d4, WHITE, amount >> 7);
-    /* Only the skull is solid; the scenery shows between bones and bow. */
-    fill(265,23,22,16,BLACK);
-    PATH(276,23,c,MEDIUM, -11,0,11,0,11,16,7,16,7,21,-7,21,-7,16,-11,16,-11,0,
+    fill(265,23,22,height,BLACK);
+    PATH(276,23,c,MEDIUM, -11,0,11,0,11,16);
+}
+
+static void skeleton(int c)
+{
+    PATH(276,23,c,MEDIUM, 11,16,7,16,7,21,-7,21,-7,16,-11,16,
          UP, -3,18,-3,21, UP, 3,18,3,21);
     fill(268,30,5,4,c); fill(278,30,5,4,c); fill(274,35,2,2,c);
     for (int mask = 1; mask >= 0; --mask) {
@@ -620,7 +644,13 @@ static void archer(int amount)
         PATH(250,51,mask ? BLACK : GOLD,BOLD+margin, 4,-20,4,-16,-2,-10,-3,-3,-1,4,3,10,10,14,12,17);
         PATH(250,51,mask ? BLACK : ICE,FINE+margin, 4,-19,16,-4,12,16);
     }
-    arrow(amount);
+}
+
+static void resting_skeleton(void *scr)
+{
+    (void)scr;
+    moon(0,0);
+    skeleton(BONE);
 }
 
 /* White keeps the same direction of travel across the terrain change.
@@ -809,7 +839,7 @@ static void update(void *scr, int dt)
     int heat = (k[3] + 127) >> 7;
     int hills = convert(heat,40);
     int green = movement(k[1], &last_green), white = movement(k[2], &last_white);
-    backdrop(scr,dt,heat,hills,white);
+    int resting = backdrop(scr,dt,heat,hills,green,white);
     highlights(heat);
     shore(heat);
     flames(convert(heat,176));
@@ -817,8 +847,13 @@ static void update(void *scr, int dt)
         blaze(green);
         ghast(white);
     } else {
-        creeper(green);
-        if (white) archer(white);
+        if (green) creeper(green);
+        int bone = white ? mix(BONE, WHITE, white >> 7) : BONE;
+        skull_top(bone,resting ? 6 : 16);
+        if (!resting) skeleton(bone);
+        /* Close the outline after the jaw to preserve the antialiased corner. */
+        line(265,39,265,23,MEDIUM,bone);
+        if (white) arrow(white);
     }
     portrait((k[0] + 127) >> 7);
     if (active) for (int i = 0; i < OP1_VOICES; ++i) if (age[i] < 840) {

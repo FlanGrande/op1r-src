@@ -39,6 +39,8 @@ T1 is entirely visual. Shift stays on the normal engine control path; no alterna
 | White · Skeleton | A woody mallet tap leads into a shimmering chime. A soft companion octave and two close, stretched double octaves ring out behind the strike. Hard hits bring out the high overtone. | In the Overworld, the moon arcs and an arrow flies from the bow. At the fortress, the Ghast rests with closed eyes at zero. Turn white to open its red eyes and send a growing fireball toward Steve. Both shots stop eight units short. |
 | Red · Nether | A sustained synth with a soft onset, three close pitches around the root and two around the octave. Their beating gives the sound movement. | Sky closes into a cavern. Stepped peaks give way to basalt and a fortress, trees to crimson fungi, water to lava. |
 
+At zero, the Creeper stands on the far ledge and the Skeleton holds its bow. The first step of white launches the arrow. Returning white to zero clears the shot immediately.
+
 Particles, character motion, terrain highlights and drifting scenery follow the instrument signal before FX. Motion stops when the voices go quiet, even if the reverb is still ringing.
 
 The piano moves through three stages: felt contact, string bloom and sustain. Play B3 and B4 to hear the octave speak first, then E4 and E5 for a gentler bloom. A soft strike slows the attack and excites fewer upper harmonics. Use a short T2 attack to hear the hammer or mallet; T2 decay and sustain set the piano tail.
@@ -62,7 +64,9 @@ make -C plugins/sinecraft/demo check previews
 
 The SDK check uses ASan and UBSan. Install pycairo or cairocffi for `sinecraft_screen.png`. The SDK's `sinecraft.wav` is a short raw voice test. `previews` renders the same original phrase through each patch, including release, and writes `sinecraft-panel.png`. All previews go to `harness/out/sinecraft/`.
 
-The OP-1 caches the fixed Overworld SVG and, once the Nether's far ledge settles, captures the stationary cavern and fortress strokes with `op1_screen_cached_extra`. The first live SVG node (`green_bank`) distinguishes the Nether cache from the full Overworld picture. Keep the day and valley groups before the banks. The bridge, left ridge and left ceiling remain live to cover the lava and ash in the correct order. The desktop demo draws the same geometry directly. After editing static artwork in `sinecraft_screen.c`, regenerate the bundled SVG from `synth_sdk/` before running the checks:
+The OP-1 caches the fixed Overworld SVG, including the distant Creeper at green zero. At white zero, `op1_screen_cached_extra` adds the moon and Skeleton. The top of the skull stays live to cover the moving cloud. The cache key uses the first live SVG node, so keep `red_bank`, `rest_creeper` and `rock` last, in that order. Those three stops and the full SVG give the four green/white combinations distinct keys. Turning either knob within its active range reuses the same picture.
+
+Once the Nether's far ledge settles, `green_bank` marks the first live node and the cache captures the stationary cavern and fortress strokes. The bridge, left ridge and left ceiling remain live to cover the lava and ash in the correct order. The desktop demo draws the same geometry directly. After editing static artwork in `sinecraft_screen.c`, regenerate the bundled SVG from `synth_sdk/` before running the checks:
 
 ```sh
 mkdir -p harness/build

@@ -424,19 +424,59 @@ static void frame(const int16_t *k, const char *label, int preview)
     if (preview) pt_frame(label);
 }
 
+static int shown(const char *id)
+{
+    for (int i = 0; i < pt_nnodes; ++i)
+        if (!strcmp(pt_node_id[i], id)) return !pt_node_hid[i];
+    return 0;
+}
+
+static int stroke_at(int x, int y, int end_x, int end_y)
+{
+    for (int i = 0; i < pt_nlines; ++i)
+        if (pt_lines[i].x0 == OP1_Q10(x) && pt_lines[i].y0 == OP1_Q10(y) &&
+            pt_lines[i].x1 == OP1_Q10(end_x) && pt_lines[i].y1 == OP1_Q10(end_y)) return 1;
+    return 0;
+}
+
+static int arrow_visible(void)
+{
+    /* The gold shaft always starts to the left of the bow. */
+    for (int i = 0; i < pt_nlines; ++i) {
+        const uint8_t *c = pt_lines[i].c;
+        if (c[0] == 0xe8 && c[1] == 0xb5 && c[2] == 0x78 &&
+            pt_lines[i].x0 >= OP1_Q10(200) && pt_lines[i].x0 < OP1_Q10(246)) return 1;
+    }
+    return 0;
+}
+
 static void screen_checks(int preview)
 {
     const int16_t halfway[8] = {12000, 14000, 17000, 15500};
     const int16_t dusk[8] = {0, 0, 0, 8000};
     SCREEN_sinecraft.init(0);
     frame(zero, "Overworld / piano", preview);
-    int calm = pt_nlines;
+    CHECK(shown("rest_creeper"), "distant Creeper missing");
+    CHECK(stroke_at(265,23,287,23) && stroke_at(254,35,248,41) && !arrow_visible(),
+          "expected resting Skeleton with bow, no arrow");
     frame(fuse, "Creeper / fuse", preview);
-    CHECK(pt_nlines > calm, "Creeper missing");
+    CHECK(!shown("rest_creeper") && stroke_at(67,32,115,32), "expected only the near Creeper");
+    CHECK(stroke_at(254,35,248,41) && !arrow_visible(), "green moved the bow");
     frame(chime, "Skeleton / chime", preview);
-    CHECK(pt_nlines > calm, "Skeleton missing");
+    CHECK(shown("rest_creeper") && arrow_visible(), "Creeper or arrow missing at full white");
+    const int16_t first[] = {0, 1, 1, 0};
+    frame(first, "first encoder step", 0);
+    CHECK(!shown("rest_creeper") && arrow_visible(), "first step did not launch");
+    frame(zero, "back to rest", 0);
+    CHECK(shown("rest_creeper") && !arrow_visible(), "late return to rest");
     frame(glitch, "Herobrine / phase", preview);
     frame(dusk, "Cavern / first quarter", preview);
+    CHECK(!shown("rest_creeper") && stroke_at(72,78,88,78) && stroke_at(254,35,248,41),
+          "resting poses missing at dusk");
+    const int16_t fortress[] = {0, 0, 0, 71*128+1};
+    frame(fortress, "fortress arrives", 0);
+    CHECK(!shown("rest_creeper") && !stroke_at(72,78,88,78) && !stroke_at(254,35,248,41),
+          "Overworld poses leaked into the fortress");
     frame(halfway, "Crossing / mid sweep", preview);
     frame(nether, "Nether / resting Ghast", preview);
     const int16_t launch[8] = {0, 0, 1, MAX}, fireball[8] = {0, 0, MAX, MAX};
@@ -473,7 +513,8 @@ static void page_checks(void)
     static const int16_t crossing[] = {0, 0, 0, 12000};
     SCREEN_sinecraft.init(0);
     frame(zero, "first T1", 0);
-    CHECK(pt_nlines < 150, "Overworld T1 lost its SVG fast path");
+    /* Host replays the cached moon and Skeleton callback on every frame. */
+    CHECK(pt_nlines < 190 && shown("rest_creeper"), "Overworld T1 lost its SVG fast path");
     uint8_t visible[PT_NODES];
     memcpy(visible, pt_node_hid, sizeof visible);
     int lines = pt_nlines;
