@@ -329,9 +329,9 @@ static void daylight(void)
     stars(0);
 }
 
-static void backdrop(void *scr, int dt, int heat, int white)
+static void backdrop(void *scr, int dt, int heat, int hills, int white)
 {
-    int t = convert(heat,8), hills = convert(heat,40);
+    int t = convert(heat,8);
     int bank = heat <= 115 ? GREEN_BANK : heat >= 179 ? RED_BANK : -1;
     int land = heat <= 176 ? GRASS : heat >= 240 ? ROCK : -1;
     int mask = 0;
@@ -443,7 +443,6 @@ static void arrow(int pos)
 
 static void archer(int amount)
 {
-    if (!amount) return;
     int c = mix(0xbbc3d4, WHITE, amount >> 7);
     /* Only the skull is solid; the scenery shows between bones and bow. */
     fill(265,23,22,16,BLACK);
@@ -459,6 +458,84 @@ static void archer(int amount)
         PATH(250,51,mask ? BLACK : ICE,FINE+margin, 4,-19,16,-4,12,16);
     }
     arrow(amount);
+}
+
+/* White keeps the same direction of travel across the terrain change.
+ * Anchor the leading edge, not the centre: even the largest flame stops
+ * eight units short of the portrait. The wake points back to the mouth. */
+static void fireball(int amount, int mouth_x, int mouth_y)
+{
+    int x = travel(mouth_x-18,200,amount), y = travel(mouth_y+5,71,amount);
+    int u = travel(1,2,amount);
+    int flicker = (clock_ms / 90) % 3;
+    int hot = mix(EMBER, WHITE, pulse);
+    /* A stepped, dark silhouette keeps the bridge and lava out of the orb. */
+    fill_q(x-u,y-4*u,12*u,8*u,BLACK);
+    fill_q(x+u,y-6*u,8*u,12*u,BLACK);
+    fill_q(x+8*u,y-6*u,7*u,7*u,BLACK);
+    fill_q(x+7*u,y-6*u,(8+flicker)*u,2*u,RED);
+    fill_q(x+6*u,y-4*u,7*u,6*u,RED);
+    fill_q(x+10*u,y-3*u,(7-flicker)*u,2*u,LAVA);
+    fill_q(x+13*u,y-8*u,2*u,2*u,LAVA);
+    fill_q(x+16*u,y-6*u,u,u,EMBER);
+    fill_q(x,y-3*u,10*u,6*u,LAVA);
+    fill_q(x+2*u,y-5*u,6*u,10*u,LAVA);
+    fill_q(x+u,y-2*u,8*u,4*u,EMBER);
+    fill_q(x+3*u,y-4*u,4*u,8*u,EMBER);
+    fill_q(x+6*u,y-4*u,(4+flicker)*u,2*u,EMBER);
+    fill_q(x+2*u,y-u,5*u,2*u,hot);
+    fill_q(x+3*u,y-2*u,2*u,4*u,WHITE);
+}
+
+/* Two staggered rows read as separate tentacles at 320 x 160. Mask each
+ * stroke individually so the fortress remains visible between them. */
+static void tentacles(int x, int y)
+{
+    static const int8_t length[] = {11, 14, 10, 15, 21, 17};
+    for (int i = 0; i < 6; ++i) {
+        int front = i >= 3;
+        int base = x + (front ? 5 + (i-3)*12 : 11 + i*12);
+        int top = y - (front ? 0 : 3);
+        int sway = op1_sin(clock_ms*4u + i*1433) >> 4;
+        op1_pt a = {OP1_Q10(base), OP1_Q10(top)};
+        op1_pt b = {a.x + sway, a.y + OP1_Q10(length[i])};
+        stroke(a,b,OP1_Q10(5),BLACK);
+        stroke(a,b,OP1_Q10(3),front ? WHITE : 0x83869c);
+    }
+}
+
+/* Ghast: closed lids and short mouth at rest. The white knob opens the
+ * eyes and mouth, then carries the shot towards the portrait. */
+static void ghast(int amount)
+{
+    /* Leave room for the raised corner below the ceiling at full lift. */
+    int x = 260, y = 27 + ((op1_sin(clock_ms*3u) * 2) >> 15);
+    int shade = 0x83869c;
+    tentacles(x,y+36);
+    fill(x-1,y-1,38,38,BLACK);
+    fill(x+36,y-4,9,37,BLACK);
+    PATH(x,y,shade,MEDIUM, 0,0,8,-4,44,-4,44,32,36,36, UP, 36,0,44,-4,
+         UP, 39,10,42,9, UP, 38,24,41,23);
+    square_q(OP1_Q10(x),OP1_Q10(y),OP1_Q10(36),BOLD,WHITE);
+    PATH(x,y,shade,BOLD, 6,8,10,8,10,6, UP, 24,6,24,8,28,8,
+         UP, 8,15,8,21, UP, 25,15,25,20, UP, 3,24,7,24, UP, 30,26,34,26);
+    if (!amount) {
+        fill(x+4,y+12,10,3,WHITE);
+        fill(x+20,y+12,10,3,WHITE);
+        fill(x+13,y+27,8,3,WHITE);
+        return;
+    }
+    for (int i = 0; i < 2; ++i) {
+        int eye = x+4+i*16;
+        fill(eye,y+13,10,3,WHITE);
+        fill(eye+2,y+11,6,2,WHITE);
+        fill(eye+2,y+12,4,4,RED);
+    }
+    PATH(x+17,y+27,WHITE,MEDIUM, -5,-3,-3,-3,-3,-6,3,-6,3,-3,5,-3,5,4,3,4,
+         3,6,-3,6,-3,4,-5,4,-5,-3);
+    fill(x+14,y+26,6,5,RED);
+    fill(x+15,y+27,4,3,mix(LAVA,EMBER,pulse));
+    fireball(amount,x+17,y+27);
 }
 
 static void glitch(int y, int blue, int iris)
@@ -537,7 +614,7 @@ static void init(void *scr)
 }
 
 /* Draw an intermediate frame between encoder detents. Keep first frame,
- * patch changes and the monster-free zero position immediate. */
+ * patch changes and the zero position immediate. */
 static int movement(int knob, int *previous_pos)
 {
     int pos = knob + (knob >> 14); /* 0..32767 -> 0..32768 */
@@ -567,13 +644,15 @@ static void update(void *scr, int dt)
     pulse = loud > 16384 ? 256 : loud >> 6;
     lift = active && youngest < 180 ? 3 - youngest / 60 : 0;
     int heat = (k[3] + 127) >> 7;
+    int hills = convert(heat,40);
     int green = movement(k[1], &last_green), white = movement(k[2], &last_white);
-    backdrop(scr,dt,heat,white);
+    backdrop(scr,dt,heat,hills,white);
     highlights(heat);
     shore(heat);
     flames(convert(heat,176));
     creeper(green);
-    archer(white);
+    if (hills >= 128) ghast(white);
+    else if (white) archer(white);
     portrait((k[0] + 127) >> 7);
     if (active) for (int i = 0; i < OP1_VOICES; ++i) if (age[i] < 840) {
         int x = (i & 1) ? 197 + i * 5 : 119 - i * 5;

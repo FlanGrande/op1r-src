@@ -438,7 +438,10 @@ static void screen_checks(int preview)
     frame(glitch, "Herobrine / phase", preview);
     frame(dusk, "Cavern / first quarter", preview);
     frame(halfway, "Crossing / mid sweep", preview);
-    frame(nether, "Nether / fortress", preview);
+    frame(nether, "Nether / resting Ghast", preview);
+    const int16_t launch[8] = {0, 0, 1, MAX}, fireball[8] = {0, 0, MAX, MAX};
+    frame(launch, "Nether / Ghast launch", preview);
+    frame(fireball, "Nether / fireball", preview);
     for (int i = 0; i < OP1_VOICES; i++) {
         note(i, 52 + i * 3, 115, all);
         play(i, all, 19);

@@ -36,7 +36,7 @@ T1 is entirely visual. Shift stays on the normal engine control path; no alterna
 |---|---|---|
 | Blue · Herobrine | Stepped phase modulation adds digital harmonics. Past halfway the steps get coarser and the sound blends into 4-bit crunch. | Blue irises bleach white, then the portrait breaks into strips. |
 | Green · Creeper | Filtered fuse hiss with scattered sparks. It fades with the pitched sound. | The Creeper grows smoothly as it approaches from the left ridge. |
-| White · Skeleton | A woody mallet tap leads into a shimmering chime. A soft companion octave and two close, stretched double octaves ring out behind the strike. Hard hits bring out the high overtone. | The square moon arcs across the Overworld. The arrow grows as it flies straight from the bow, stopping eight units short of Steve. |
+| White · Skeleton | A woody mallet tap leads into a shimmering chime. A soft companion octave and two close, stretched double octaves ring out behind the strike. Hard hits bring out the high overtone. | In the Overworld, the moon arcs and an arrow flies from the bow. At the fortress, the Ghast rests with closed eyes at zero. Turn white to open its red eyes and send a growing fireball toward Steve. Both shots stop eight units short. |
 | Red · Nether | A sustained synth with a soft onset, three close pitches around the root and two around the octave. Their beating gives the sound movement. | Sky closes into a cavern. Stepped peaks give way to basalt and a fortress, trees to crimson fungi, water to lava. |
 
 Particles, character motion, terrain highlights and drifting scenery follow the instrument signal before FX. Motion stops when the voices go quiet, even if the reverb is still ringing.
