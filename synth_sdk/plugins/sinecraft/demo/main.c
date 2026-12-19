@@ -77,6 +77,12 @@ static int controls_check(void)
     e.type = SDL_KEYDOWN; e.key.keysym.sym = SDLK_F2; handle(&e);
     e.key.keysym.sym = SDLK_RETURN; handle(&e);
     if (!looping || host_knobs[0][2] != 32767) return SDL_SetError("patch or loop");
+    int16_t buf[FRAMES];
+    audio_block(buf);
+    if (!lit_key(62) || !lit_key(69) || !lit_key(76)) return SDL_SetError("loop transpose");
+    e.key.keysym.sym = SDLK_LEFT; handle(&e);
+    for (int i = 0; i < 3 * STEP_FRAMES / FRAMES; ++i) audio_block(buf);
+    if (!lit_key(62) || !lit_key(72) || lit_key(84)) return SDL_SetError("held chord and transposed melody");
     return 0;
 }
 

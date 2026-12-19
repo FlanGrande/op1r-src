@@ -6,7 +6,7 @@
 typedef struct {
     uint32_t reserved;             /* firmware vtable */
     uint32_t phase, twin, sub, rng;
-    int32_t air, bass;
+    int32_t air, bass, edge;
 } Voice;
 _Static_assert(sizeof(Voice) <= OP1_VOICE_SIZE, "voice scratch overflow");
 
@@ -33,7 +33,7 @@ typedef struct {
     int32_t knob[4], ring, spark;
     int attack, hammer, mallet, gain;
     int age, board, seam;
-    int bar, bell, ratio;
+    int bar, ratio;
     uint32_t felt;
     Resonator res;
 } Control;
@@ -66,8 +66,9 @@ typedef struct {
     int32_t fifth;
     int32_t gain, delta, crush, root;
     int16_t sixth, seventh, low_root, low_octave;
-    int32_t bar, bar_delta, bell, bell_delta, ratio;
+    int32_t bar, bar_delta, ratio;
     uint32_t drift, drift_step;
+    int32_t slew;
 } Tone;
 _Static_assert(OP1_BLOCK == 128 && offsetof(Voice, phase) == 4 &&
                offsetof(Voice, rng) == 16 && offsetof(Voice, bass) == 24 &&
@@ -75,8 +76,9 @@ _Static_assert(OP1_BLOCK == 128 && offsetof(Voice, phase) == 4 &&
                offsetof(Tone, fifth) == 20 && offsetof(Tone, crush) == 32 &&
                offsetof(Tone, root) == 36 && offsetof(Tone, sixth) == 40 &&
                offsetof(Tone, low_root) == 44 && offsetof(Tone, bar) == 48 &&
-               offsetof(Tone, bell_delta) == 60 && offsetof(Tone, ratio) == 64 &&
-               offsetof(Tone, drift) == 68 && offsetof(Tone, drift_step) == 72,
+               offsetof(Tone, ratio) == 56 && offsetof(Tone, drift) == 60 &&
+               offsetof(Tone, drift_step) == 64 && offsetof(Tone, slew) == 68 &&
+               offsetof(Voice, edge) == 28,
                "Blackfin block layout");
 /* Return the pitch scan result: steady /512 increment, or -1 for a glide. */
 extern int sc_tone(Voice *, int16_t *, const Tone *);
@@ -151,18 +153,16 @@ static inline __attribute__((always_inline)) void partials(Voice *v, int16_t *ou
     v->sub = sub;
 }
 
-/* The strike fades much faster than the note. Interpolate both gains at
+/* The strike fades much faster than the note. Interpolate its gain at
  * audio rate to keep the block edges out of the top of the spectrum. */
-static void bars(uint32_t sub, int16_t *out, const int16_t *sin, unsigned ratio,
-                 int bar, int bar_delta, int bell, int bell_delta)
+static void bar_mode(uint32_t sub, int16_t *out, const int16_t *sin, unsigned ratio,
+                     int bar, int bar_delta)
 {
-    if (!(bar | bar_delta | bell | bell_delta)) return;
+    if (!(bar | bar_delta)) return;
     for (int n = 0; n < OP1_BLOCK; ++n) {
         sub += (uint32_t)OP1_PITCH_INC[n] >> SC_SUB_SHIFT;
         bar += bar_delta;
-        bell += bell_delta;
-        int y = op1_sat16(out[n] + op1_mul16(bar >> 7, op1_sin_q(sin, (ratio * sub) >> 19)));
-        out[n] = op1_sat16(y + op1_mul16(bell >> 7, op1_sin_q(sin, (SC_BELL * sub) >> 19)));
+        out[n] = op1_sat16(out[n] + op1_mul16(bar >> 7, op1_sin_q(sin, (ratio * sub) >> 19)));
     }
 }
 
@@ -249,6 +249,19 @@ static int share(int part, int strength)
 #endif
 }
 
+/* Octaves share articulation, not oscillator pitch. Use the same continuous
+ * coordinate for notes an octave apart, including bends between keys. The
+ * voicing tables interpolate back to their first row at the octave seam. */
+#define PHASE_HZ(f) ((f) * 48696) /* rounded 2^32 / 88200 */
+#define KEY_HZ(f) (PHASE_HZ(f) >> 12)
+static int voice_pitch(int pitch)
+{
+    if (pitch <= 0) return PHASE_HZ(220);
+    while (pitch < PHASE_HZ(220)) pitch *= 2;
+    while (pitch >= PHASE_HZ(440)) pitch >>= 1;
+    return pitch;
+}
+
 /* Sweden: relative string levels estimated at contact, bloom and sustain.
  * Repeated-chord subtraction isolates the melody in the reference mix.
  * Normalize spectra independently: changing overtone balance, T2 in charge
@@ -259,50 +272,30 @@ typedef struct {
     int16_t rise, bloom, impact;
     int16_t hit[7], body[7], held[7];
 } Key;
-#define PHASE_HZ(f) ((f) * 48696) /* rounded 2^32 / 88200 */
-#define KEY_HZ(f) (PHASE_HZ(f) >> 12)
 static const Key keys[] = {
-    /* Keep the felt octave prominent at contact, but let the root take
-     * over. Sustaining all the bass chord peaks made single keys buzz. */
-    {KEY_HZ(32),  2440, 4400, 1920, { 8430,7800,3730,2230,1210, 820, 510},
-        { 9620,6340,3080,2240,1130, 690, 430}, {10010,5960,2830,1970, 990, 550, 360}},
-    {KEY_HZ(65),  2490, 3700, 1800, { 8500,8300,3120,2020,1100, 720, 420},
-        {10130,5770,3080,1990,1050, 640, 360}, {10320,5520,2740,1860, 870, 490, 310}},
-    {KEY_HZ(98),  2330, 4600, 1740, { 9010,7600,3290,1930,1220, 620, 380},
-        {10580,5300,2780,1720,1030, 550, 320}, {10720,5080,2610,1830, 810, 470, 290}},
-    {KEY_HZ(131), 2190, 5300, 1630, { 9640,6900,3000,1930,1170, 670, 350},
-        {10920,4950,2580,1600, 980, 530, 280}, {11040,4610,2330,1880, 820, 490, 240}},
-    {KEY_HZ(172), 2450, 3900, 1580, { 9190,7760,2740,1640,1090, 560, 290},
-        {11030,4880,2210,1490, 940, 510, 260}, {11200,4390,2110,1950, 850, 480, 220}},
     {KEY_HZ(220), 2280, 4100, 1550, {10200,6200,2890,1830,1270, 670, 310},
         {11250,4380,2460,1530, 980, 550, 260}, {11400,4030,2040,1950, 830, 540, 250}},
-    {KEY_HZ(247), 3100, 1350, 1710, { 6530,10300, 860,1170, 840, 330, 180},
+    {KEY_HZ(247), 4070, 1350, 1710, { 6530,10300, 860,1170, 840, 330, 180},
         {11320,4520,2130,1440, 820, 380, 170}, {11640,3910,1310,1970, 710, 470, 200}},
     {KEY_HZ(277), 3400, 1600, 1700, { 9190,8060,2110,1340, 600, 200, 220},
-        {11050,5320,1820,1420, 580, 120, 260}, { 9570,7100,2690,2170,1130, 110, 290}},
+        {11050,5320,1820,1420, 580, 120, 260}, { 9910,6500,2690,2170,1130, 110, 290}},
     {KEY_HZ(294), 3240, 2450, 1690, { 9330,7930,2140,1190, 590, 190, 270},
         {11150,4890,2460,1210, 590, 140, 260}, { 9590,6300,4310,2000,1320, 150, 310}},
     {KEY_HZ(330), 2980, 8900, 1280, {11540,4110,2300, 530, 300, 240,  90},
         {12030,2690,2020, 350, 280, 150,  80}, {12330,1740, 950, 450, 350, 100,  60}},
-    /* Carry the B3–E4 hammer/body contrast into the treble. Progressively
-     * thin the upper strings, keeping a distinct octave and board impact. */
     {KEY_HZ(370), 2380, 3200, 1380, {10960,5550,1710, 810, 470, 210, 100},
         {11830,3450,1340, 780, 380, 160,  70}, {12040,2750,1120, 880, 390, 130,  60}},
-    {KEY_HZ(440), 2330, 6340, 1300, {11130,5040,1950, 850, 480, 200,  90},
-        {11740,3640,1440, 760, 380, 130,  60}, {11970,2870,1290, 940, 400, 110,  50}},
-    {KEY_HZ(494), 4140, 1800, 1430, {10130,6870,1600, 970, 490, 190,  80},
-        {11500,4200,1370, 840, 450, 140,  50}, {11770,3470,1440,1080, 470, 130,  50}},
-    {KEY_HZ(587), 2740, 3600, 1310, {10930,5610,1620, 810, 420, 160,  70},
-        {11820,3470,1260, 730, 330,  90,  50}, {12010,2820,1080, 820, 300,  80,  40}},
-    {KEY_HZ(740), 2560, 4800, 1290, {11140,5120,1900, 840, 440, 150,  70},
-        {11820,3520,1300, 680, 260,  80,  40}, {12080,2510, 940, 640, 270,  60,  40}},
-    {KEY_HZ(1047),3020, 3000, 1370, {10650,6200,1510, 740, 330, 110,  40},
-        {11790,3870,1140, 630, 260,  60,  30}, {11940,2870, 990, 610, 260,  50,  20}},
-    {KEY_HZ(2093),2910, 3300, 1450, {11010,5530,1400, 570, 200,   0,   0},
-        {11980,3110, 870, 420, 150,   0,   0}, {12150,2360, 670, 340, 120,   0,   0}},
-    {KEY_HZ(4186),3270, 2600, 1620, {11270,4900,1020, 290,  60,   0,   0},
-        {12060,2740, 590, 170,  40,   0,   0}, {12240,2050, 410, 120,  20,   0,   0}}
+    {KEY_HZ(392), 2450, 3900, 1580, { 9660,7020,2400,1450, 810, 410, 220},
+        {11230,4160,2060,1310, 770, 420, 210}, {11390,3890,1810,1650, 680, 390, 180}}
 };
+
+/* Each table stores one octave. The interval above its last point ends
+ * on the first point at twice its frequency, without a duplicate row. */
+static int interval(int pitch, int a, int b)
+{
+    if (b < a) b *= 2;
+    return pitch <= a ? 0 : pitch >= b ? 32768 : share(pitch - a, b - a);
+}
 
 static int blend(int a, int b, int amount)
 {
@@ -310,17 +303,17 @@ static int blend(int a, int b, int amount)
 }
 
 /* Interpolate the register in pitch space, including during glides. */
-static const Key *key_at(int pitch, int *frac)
+static const Key *key_at(int pitch, const Key **next, int *frac)
 {
-    int lo = 0, hi = sizeof keys / sizeof *keys - 1;
+    int lo = 0, hi = sizeof keys / sizeof *keys;
     pitch >>= 12;
     while (lo + 1 < hi) {
         int mid = (lo + hi) / 2;
         if (pitch < keys[mid].pitch) hi = mid;
         else lo = mid;
     }
-    *frac = pitch <= keys[lo].pitch ? 0 : pitch >= keys[hi].pitch ? 32768 :
-            share(pitch - keys[lo].pitch, keys[hi].pitch - keys[lo].pitch);
+    *next = hi == sizeof keys / sizeof *keys ? keys : &keys[hi];
+    *frac = interval(pitch, keys[lo].pitch, (*next)->pitch);
     return &keys[lo];
 }
 
@@ -329,13 +322,13 @@ enum { SETTLED = 168 };
 /* Let the octave speak before the string body, then let each partial
  * settle at its own level. The upper strings beat at different rates
  * derived from the running sub phase, not a global LFO. */
-static void strings(int *out, const Key *k, int frac, int age, int touch,
+static void strings(int *out, const Key *k, const Key *next, int frac, int age, int touch,
                     const int16_t *sin, uint32_t sub)
 {
-    const int16_t *a0 = age < 40 ? k[0].hit : k[0].body;
-    const int16_t *a1 = age < 40 ? k[1].hit : k[1].body;
-    const int16_t *b0 = age < 40 ? k[0].body : k[0].held;
-    const int16_t *b1 = age < 40 ? k[1].body : k[1].held;
+    const int16_t *a0 = age < 40 ? k->hit : k->body;
+    const int16_t *a1 = age < 40 ? next->hit : next->body;
+    const int16_t *b0 = age < 40 ? k->body : k->held;
+    const int16_t *b1 = age < 40 ? next->body : next->held;
     int t = (age-40)*256;
     if (age < 40) {
         /* Where the octave leads the root, the hammer spectrum gives way
@@ -358,20 +351,25 @@ static void strings(int *out, const Key *k, int frac, int age, int touch,
     out[2] += op1_mul16(out[2], op1_mul16(beat, op1_sin_q(sin, (sub >> 17) + 6144)));
 }
 
-/* The unison, low root and low octave sit +1, -3 and -7 spread units
- * from the played pitch and its octave. Keep the original 1/512 spread
- * in the middle. Above it, cap the beat rate; below it, let the spread
- * narrow more slowly but never exceed three times the original offset.
- * Integrate a correction, not a new absolute phase: no reset on a glide. */
-static int spread_correction(int pitch)
+/* Keep motion in seconds. Follow the Nether melody's A4–E5 beat speeds,
+ * returning smoothly to A4 by the next A. Limit cents in the sub-bass:
+ * the lowest of the unison voices is three spread units below the root. */
+static int motion_pitch(int voice, int pitch)
 {
-    int step = (uint32_t)pitch >> SC_SUB_SHIFT;
-    const int floor = PHASE_HZ(196) >> SC_SUB_SHIFT;
-    const int ceiling = PHASE_HZ(784) >> SC_SUB_SHIFT;
-    if (step > ceiling) return ceiling - step;
-    if (step >= floor) return 0;
-    int extra = (floor - step) * 3 >> 2;
-    return extra < step * 2 ? extra : step * 2;
+    int center = voice <= PHASE_HZ(330) ? voice : PHASE_HZ(660) - voice;
+    return pitch <= 0 ? 0 : pitch < center / 2 ? pitch * 4 : center * 2;
+}
+
+/* Round blue's abrupt steps over a fixed fraction of a cycle. The pole
+ * (1 - 4*f/Fs)^48 approximates exp(-192*f/Fs), about 30 harmonics. */
+static int glitch_slew(int blue, int pitch)
+{
+    if (!blue || pitch >= (1 << 30)) return 32768;
+    int pole = 32768 - (pitch > 0 ? pitch >> 15 : 0);
+    for (int i = 0; i < 4; ++i) pole = op1_mul16(pole, pole);
+    pole = op1_mul16(pole, op1_mul16(pole, pole));
+    if (blue < 16384) pole = op1_mul16(pole, blue * 2);
+    return pole > 32448 ? 320 : 32768 - pole;
 }
 
 /* A fast exchange of energy between partials (especially around B3) can
@@ -417,46 +415,27 @@ static void soundboard(Control *c, int16_t *out, const int16_t *sin, int gain)
     c->felt = rng;
 }
 
-/* Haggstrom, 15–25 s. The mallet excites a high bending mode before the
- * pitch blooms. Longer bars also ring near a stretched double octave.
+/* Haggstrom, 15–25 s. Carry the C5–B5 strike profiles to every octave.
+ * The mallet excites a high bending mode before the pitch blooms.
  * Each row gives levels at 4, 8, 16, 32, 64 and 128 blocks (6–186 ms).
  * The root is a Q15 envelope; other gains are relative to a 14000 root. */
 typedef struct { int16_t level, octave, bar; } Strike;
 typedef struct {
     int32_t pitch;
-    int16_t decay, ratio, bell;
+    int16_t decay, ratio;
     Strike stages[6];
 } Chime;
 static const Chime chimes[] = {
-    /* The lower bars need time to develop a pitch, but a long, loud sixth
-     * mode here obscures the root. Retain the mallet and shorten that mode. */
-    {KEY_HZ(40),  191, 3340, 1080, {{13500,1780, 7020}, {21300,1140, 5100}, {28900, 880, 3020},
-                                   {31700, 720, 1530}, {30800, 470,  620}, {26900, 240,  335}}},
-    {KEY_HZ(131), 174, 3332, 1170, {{12100,1400, 7540}, {19600, 870, 5820}, {28600, 630, 3770},
-                                   {32000, 490, 1840}, {30800, 380,  750}, {27400, 210,  350}}},
-    {KEY_HZ(262), 144, 3328, 1280, {{10200, 960, 8950}, {18200, 550, 7560}, {28300, 370, 4760},
-                                   {32200, 310, 2180}, {30700, 260,  940}, {28100, 190,  420}}},
-    {KEY_HZ(294), 158, 3328,  910, {{11400,1020, 8120}, {20100, 660, 5810}, {29100, 490, 3490},
-                                   {32100, 380, 1670}, {30600, 310,  760}, {26900, 220,  345}}},
-    {KEY_HZ(392), 185, 3340,  170, {{12500,1080, 4220}, {23100, 570, 2140}, {28700, 300, 1140},
-                                   {32200, 230,  720}, {30400, 130,  295}, {25400,  90,  140}}},
-    {KEY_HZ(440), 173, 3348,    0, {{12300,1900, 4950}, {25600, 880, 1380}, {25300,  85,  755},
-                                   {29100, 105,  500}, {32270, 105,  220}, {25280,  53,  100}}},
-    {KEY_HZ(523), 255, 3366,    0, {{14600, 440, 5670}, {21200, 610, 3120}, {26120, 330,  910},
+    {KEY_HZ(523), 255, 3366, {{14600, 440, 5670}, {21200, 610, 3120}, {26120, 330,  910},
                                    {27400, 220, 1640}, {32270, 210,  435}, {26380,  65,  310}}},
-    {KEY_HZ(659), 297, 3369,    0, {{18100, 590, 4930}, {25600, 460, 2690}, {30100, 270, 1310},
+    {KEY_HZ(659), 297, 3369, {{18100, 590, 4930}, {25600, 460, 2690}, {30100, 270, 1310},
                                    {31500, 290, 1060}, {32270, 160,  245}, {27080, 150,  193}}},
-    {KEY_HZ(784), 232, 3360,    0, {{14300,1600, 7020}, {26440, 405, 3300}, {31830, 245, 1180},
-                                   {32270, 245,  500}, {23500, 350,  385}, {13400, 350,  325}}},
-    {KEY_HZ(988), 413, 3371,    0, {{16800,2150, 8160}, {26590,1170, 4500}, {32270, 440, 1680},
-                                   {32270, 510,  285}, {29340, 320,  335}, {20430, 160,  185}}},
-    /* Let the upper bars keep a pitched tail as the high modes roll off. */
-    {KEY_HZ(1480),325, 3368,    0, {{15600,1890, 6900}, {24700, 980, 3850}, {31000, 570, 1540},
-                                   {32100, 460,  630}, {30300, 320,  340}, {24000, 220,  240}}},
-    {KEY_HZ(2400),310, 3360,    0, {{14900,1730, 5510}, {23700, 930, 3240}, {30600, 640, 1290},
-                                   {32100, 570,  550}, {30600, 420,  340}, {24400, 265,  205}}},
-    {KEY_HZ(4200),335, 3360,    0, {{14200,2950, 5510}, {22500,2070, 3240}, {29500,1200, 1290},
-                                   {32100, 860,  550}, {30200, 600,  340}, {24100, 310,  205}}}
+    {KEY_HZ(784), 278, 3360, {{14300,1600, 7020}, {26440, 405, 3300}, {31830, 245, 1180},
+                                   {32270, 245,  500}, {27900, 350,  385}, {21800, 350,  325}}},
+    {KEY_HZ(880), 210, 3348, {{12300,1900, 4950}, {25600, 880, 1380}, {25300,  85,  755},
+                                   {29100, 105,  500}, {32270, 105,  220}, {25280,  53,  100}}},
+    {KEY_HZ(988), 320, 3371, {{16800,2150, 8160}, {26590,1170, 4500}, {32270, 440, 1680},
+                                   {32270, 510,  285}, {29340, 320,  335}, {23000, 160,  185}}}
 };
 
 static Strike strike_at(const Chime *c, int age)
@@ -484,30 +463,22 @@ static Strike strike_at(const Chime *c, int age)
 /* Track the strike and decay even with white at zero. Keep the original
  * bar's tuning during pitch bends; changing the phase multiplier halfway
  * through a note would cause discontinuities. */
-static Strike chime_at(Control *c, int pitch, int active, int *bell)
+static Strike chime_at(Control *c, int voice, int active)
 {
     if (!active && c->age > 1 && c->age < 128) return (Strike){0};
-    int i = 0;
+    int pitch = voice * 2;
+    if (pitch < PHASE_HZ(523)) pitch *= 2;
     pitch >>= 12;
-    while (i < (int)(sizeof chimes / sizeof *chimes) - 2 && pitch >= chimes[i+1].pitch) ++i;
-    const Chime *a = &chimes[i], *b = a + 1;
-    int t = pitch <= a->pitch ? 0 : pitch >= b->pitch ? 32768 :
-            share(pitch - a->pitch, b->pitch - a->pitch);
-    if (c->age == 1) {
-        c->ratio = blend(a->ratio, b->ratio, t);
-        /* Set the spacing once at key-down so a glide cannot rephase the
-         * tail. Keep the measured detunings through the melody register.
-         * In the treble, limit the double-octave beat to about 23 Hz. */
-        int spacing = 32768;
-        if (pitch > KEY_HZ(990)) spacing = share(KEY_HZ(990) >> 4, pitch >> 4);
-        else if (pitch > 0 && pitch < KEY_HZ(196)) spacing += (KEY_HZ(196) - pitch) * 10;
-        c->res.spacing = spacing;
-    }
+    const int count = sizeof chimes / sizeof *chimes;
+    int i = 0;
+    while (i+1 < count && pitch >= chimes[i+1].pitch) ++i;
+    const Chime *a = &chimes[i], *b = i+1 < count ? a+1 : chimes;
+    int t = interval(pitch, a->pitch, b->pitch);
+    if (c->age == 1) c->ratio = blend(a->ratio, b->ratio, t);
     int ring = c->ring >> 8;
     if (c->age >= 128) c->ring -= (ring * blend(a->decay, b->decay, t) + 255) >> 8;
     if (!active || !ring) return (Strike){0};
     Strike x = strike_at(a, c->age), y = strike_at(b, c->age);
-    *bell = op1_mul16(blend(a->bell, b->bell, t), c->hammer + (ring >> 2));
     return (Strike){op1_mul16(blend(x.level, y.level, t), ring),
                     op1_mul16(blend(x.octave, y.octave, t), op1_mul16(ring, ring)),
                     op1_mul16(blend(x.bar, y.bar, t), ring)};
@@ -522,7 +493,7 @@ static int decay(int value, int rate)
 
 /* Keep render within Blackfin's short branch range. */
 static __attribute__((noinline)) void resonate(Control *c, int16_t *out, const int16_t *sin, int mix,
-                     int vel, int touch, uint32_t sub, int steady)
+                     int vel, int touch, uint32_t sub, int steady, int motion)
 {
     /* Scratch shared by sequential voice renders, never touched by note_on.
      * For glides, compute the fractional turns once for all eight modes. */
@@ -540,11 +511,13 @@ static __attribute__((noinline)) void resonate(Control *c, int16_t *out, const i
     static const int16_t contact[] = {0,19064,23282,22938,21303,19404,17557,15849};
     s->tap = age < 8 ? contact[age] : s->tap - ((s->tap * 6453 + 65535) >> 16);
     s->rise += ((32767 - s->rise) * 2589 + 65535) >> 16; /* 36 ms */
-    /* Bound the resonator's decay rates, not its pitch. Otherwise the
-     * shimmer vanishes before a high bar has even reached full level. */
-    int freq = pitch >> 12;
-    if (freq < KEY_HZ(196)) freq = KEY_HZ(196);
-    if (freq > KEY_HZ(1100)) freq = KEY_HZ(1100);
+    /* Keep both the shimmer's decay and its beat period in real time.
+     * Set spacing only once: changing a phase multiplier mid-note clicks. */
+    int freq = motion >> 12;
+    if (age == 1) {
+        int base = pitch >> 12;
+        s->spacing = base > 0 ? (freq * 32768) / base : 32768;
+    }
     s->bloom = decay(s->bloom, 247 + op1_mul16(freq, 891)); /* 2.6 + .0034 f */
     s->tail = decay(s->tail, 162 + op1_mul16(freq, 734));   /* 1.7 + .0028 f */
     uint64_t start = s->cycles;
@@ -574,21 +547,18 @@ static __attribute__((noinline)) void resonate(Control *c, int16_t *out, const i
     int bloom = op1_mul16(op1_mul16(level, touch), op1_mul16(32767-c->mallet, s->bloom >> 8));
     int tail = op1_mul16(level, op1_mul16(s->rise, s->tail >> 8));
     s->active = tap | bloom | tail;
-    /* Taper the high modes below A4 to make room for the long bars. */
-    int low = pitch <= 11687000 ? 32768 : pitch >= 21426141 ? 0 :
-              op1_mul16((21426141-pitch) >> 8, 28224);
     /* As the bending mode reaches 20 kHz hand its attack to the wood
      * modes, then the fixed body. Carry shimmer into the audible octave. */
     int lost_bar = 32768 - bandlimit(32768, pitch, 147000000, 10);
     int lost_glass = 32768 - bandlimit(32768, pitch, 239000000, 11);
     int lost_wood = 32768 - bandlimit(32768, pitch, 351000000, 11);
     int target[MODES] = {
-        op1_mul16(op1_mul16(tap, 4508-op1_mul16(low, 2380)), 32768-lost_bar),
+        op1_mul16(op1_mul16(tap, 4508), 32768-lost_bar),
         bandlimit(op1_mul16(tap, 3780 + (lost_bar >> 4)), pitch, 351000000, 11),
         bandlimit(op1_mul16(tap, 2142 + (lost_bar >> 4)), pitch, 293000000, 11),
         op1_mul16(tap, 1540 + (lost_bar >> 5) + (lost_wood >> 4)),
         bandlimit(op1_mul16(bloom, 3570 + (lost_glass >> 5)), pitch, 486000000, 12),
-        bandlimit(op1_mul16(bloom, 2688-op1_mul16(low, 1260)), pitch, 239000000, 11),
+        bandlimit(op1_mul16(bloom, 2688), pitch, 239000000, 11),
         bandlimit(op1_mul16(bloom, 1176), pitch, 238000000, 11),
         op1_mul16(tail, 1610 + (lost_wood >> 5))
     };
@@ -645,11 +615,11 @@ static void render(void *self, int16_t *out, const int16_t *params)
         c->seen = strike;
         v->phase = v->twin = v->sub = 0;
         v->rng = 0x34ce21u + 0x9e3779b9u * (id + strike * 7u);
-        v->air = v->bass = 0;
+        v->air = v->bass = v->edge = 0;
         c->breath = 1393 * id;
         c->drift = 0;
         c->ring = 32767 * 256;
-        c->bar = c->bell = 0;
+        c->bar = 0;
         c->mallet = c->hammer = 32767;
         c->age = c->board = 0;
         c->seam = INT32_MIN;
@@ -680,7 +650,9 @@ static void render(void *self, int16_t *out, const int16_t *params)
     int synth = red - (overlap - (overlap >> 1));
 
     int pitch = OP1_PITCH_INC[0];
-    uint32_t drift_step = (uint32_t)spread_correction(pitch);
+    int voice = voice_pitch(pitch);
+    int spread = motion_pitch(voice, pitch);
+    uint32_t drift_step = (spread >> SC_SUB_SHIFT) - ((uint32_t)pitch >> SC_SUB_SHIFT);
     /* Separate the fast mallet contact (~11 ms) from the string and
      * unison bloom (~51 ms). */
     c->mallet -= (c->mallet + 7) >> 3;
@@ -688,24 +660,23 @@ static void render(void *self, int16_t *out, const int16_t *params)
     int mallet = c->mallet, hammer = c->hammer;
     if (c->age < SETTLED) ++c->age;
     int frac = 0, impact = 0;
-    const Key *k = NULL;
+    const Key *k = NULL, *next = NULL;
     if (piano || c->attack < 32767) {
-        k = key_at(pitch, &frac);
+        k = key_at(voice, &next, &frac);
         if (c->attack < 32767) {
-            int rise = blend(k[0].rise, k[1].rise, frac);
+            int rise = blend(k->rise, next->rise, frac);
             c->attack += op1_mul16(rise, 22528 + op1_mul16(vel, 10240));
             if (c->attack > 32767) c->attack = 32767;
         }
         if (piano && c->age < 100) {
             int force = op1_mul16(op1_mul16(vel, touch), piano);
             int tap = (mallet * 3 + hammer) >> 2;
-            impact = op1_mul16(op1_mul16(force, tap), blend(k[0].impact, k[1].impact, frac));
+            impact = op1_mul16(op1_mul16(force, tap), blend(k->impact, next->impact, frac));
         }
-        int bloom = blend(k[0].bloom, k[1].bloom, frac);
+        int bloom = blend(k->bloom, next->bloom, frac);
         piano = op1_mul16(op1_mul16(piano, c->attack), 32767 - op1_mul16(bloom, hammer));
     }
-    int bell = 0;
-    Strike hit = chime_at(c, pitch, chime_mix, &bell);
+    Strike hit = chime_at(c, voice, chime_mix);
     int chime = op1_mul16(chime_mix, hit.level);
     synth = op1_mul16(synth, 32767 - ((mallet + hammer) >> 1));
     int strength = piano + chime + synth;
@@ -718,7 +689,7 @@ static void render(void *self, int16_t *out, const int16_t *params)
     int w = share(chime, strength), r = share(synth, strength);
     int p = piano ? 32767 - w - r : 0;
     int key[7] = {0};
-    if (p) strings(key, k, frac, c->age, touch, sin, v->sub + c->drift);
+    if (p) strings(key, k, next, frac, c->age, touch, sin, v->sub + c->drift);
     int twin_gain = op1_mul16(p, key[0] >> 4);
     int root = op1_mul16(p, key[0]) - twin_gain;
     int second = op1_mul16(p, key[1]);
@@ -735,7 +706,6 @@ static void render(void *self, int16_t *out, const int16_t *params)
     root += op1_mul16(w, 14000);
     second += op1_mul16(strike_gain, hit.octave);
     int bar = op1_mul16(op1_mul16(strike_gain, touch), hit.bar);
-    bell = op1_mul16(strike_gain, bell);
 
     /* Subwoofer Lullaby: two clusters of beating lines, strongest around
      * the root and octave. A brighter reed-like third settles after onset. */
@@ -760,14 +730,17 @@ static void render(void *self, int16_t *out, const int16_t *params)
     third = bandlimit(third, pitch, 324000000, 11);
     fourth = bandlimit(fourth, pitch, 242000000, 11);
     fifth = bandlimit(fifth, pitch, 193000000, 10);
+    sixth = bandlimit(sixth, pitch, 161000000, 10);
+    seventh = bandlimit(seventh, pitch, 137000000, 10);
     bar = bandlimit(bar, pitch, 147000000, 10);
     int grit = blue > 16384 ? (blue - 16384) * 2 : 0;
     int warp = op1_mul16(blue, 680 + (blue >> 4)) + (grit >> 5);
     /* Deep phase steps put most energy at 5x. Ease them back before
      * that peak crosses Nyquist. The 4-bit quantizer keeps full depth. */
-    int top = 32768 - bandlimit(32768, pitch, 211000000, 12);
+    int top = 32768 - bandlimit(32768, pitch, 203000000, 11);
     warp -= op1_mul16(warp, op1_mul16(top, 15700));
     int crush = op1_mul16(grit, grit);
+    int slew = glitch_slew(blue, pitch);
     /* A little extra air every few blocks. Filter the same noise at two
      * rates and subtract to isolate the fuse from the body of the note. */
     c->spark -= c->spark >> 3;
@@ -777,6 +750,7 @@ static void render(void *self, int16_t *out, const int16_t *params)
     int steady = -1;
     if (!gain && !level) {
         /* Fully decayed bar: advance phases, but skip synthesis. */
+        v->edge = 0;
         uint32_t ph = v->phase, twin = v->twin, sub = v->sub;
         for (int n = 0; n < OP1_BLOCK; ++n) {
             uint32_t step = OP1_PITCH_INC[n];
@@ -791,8 +765,8 @@ static void render(void *self, int16_t *out, const int16_t *params)
         const Tone tone = {sin, OP1_PITCH_INC, bend_table(warp, grit),
                            second, third, twin_gain, fourth, fifth,
                            gain, delta, crush, root, sixth, seventh, low_root, low_octave,
-                           c->bar * OP1_BLOCK, bar - c->bar, c->bell * OP1_BLOCK, bell - c->bell,
-                           c->ratio, c->drift, drift_step};
+                           c->bar * OP1_BLOCK, bar - c->bar,
+                           c->ratio, c->drift, drift_step, slew};
         steady = sc_tone(v, out, &tone);
 #else
         steady = (uint32_t)pitch >> SC_SUB_SHIFT;
@@ -807,8 +781,7 @@ static void render(void *self, int16_t *out, const int16_t *params)
         if (fifth) partials(v, out, sin, twin_gain, fourth, fifth, drift_step);
         else if (fourth) partials(v, out, sin, twin_gain, fourth, 0, drift_step);
         else partials(v, out, sin, twin_gain, 0, 0, drift_step);
-        bars(sub, out, sin, c->ratio, c->bar * OP1_BLOCK, bar - c->bar,
-             c->bell * OP1_BLOCK, bell - c->bell);
+        bar_mode(sub, out, sin, c->ratio, c->bar * OP1_BLOCK, bar - c->bar);
         if (crush) for (int n = 0; n < OP1_BLOCK; ++n) {
             int y = out[n], crushed = ((y + 2048) >> 12) * 4096;
             out[n] = y + op1_mul16(crushed - y, crush);
@@ -819,16 +792,20 @@ static void render(void *self, int16_t *out, const int16_t *params)
             ramp += delta;
             out[n] = op1_mul16(out[n], ramp >> 7);
         }
+        if (slew == 32768) v->edge = out[OP1_BLOCK-1] * 32768;
+        else for (int n = 0; n < OP1_BLOCK; ++n) {
+            v->edge += (out[n] - (v->edge >> 15)) * slew;
+            out[n] = v->edge >> 15;
+        }
 #endif
     }
     c->drift += OP1_BLOCK * drift_step;
     c->bar = bar;
-    c->bell = bell;
     if (p && !warp && pitch < 37000000) join_strings(c, out);
     else c->seam = INT32_MIN;
     if (impact || c->board) soundboard(c, out, sin, impact);
     fuse(v, out, gain, delta, hiss);
-    resonate(c, out, sin, chime_mix, vel, touch, start_sub, steady);
+    resonate(c, out, sin, chime_mix, vel, touch, start_sub, steady, spread);
     int peak = 0;
     for (int n = 0; n < OP1_BLOCK; n += 8) {
         int audible = op1_mul16(out[n] < 0 ? -out[n] : out[n], OP1_VOICE_ENV[n]);

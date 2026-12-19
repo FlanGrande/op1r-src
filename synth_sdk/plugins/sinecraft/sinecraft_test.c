@@ -70,26 +70,51 @@ static double partial(const int16_t *x, int midi, double ratio)
 
 static double mode(const int16_t *x, double ratio) { return partial(x, 72, ratio); }
 
-/* Carry the felt attack into both extremes. Keep the root in front in
- * the bass, and an audible octave behind the root in the treble. */
+/* Compare the same keys in different octaves. Start at C3, where this
+ * window contains at least three complete cycles of the fundamental. */
 static void register_checks(void)
 {
-    int16_t x[WINDOW];
-    const int keys[] = {42, 48, 60, 66, 69, 72, 84, 96, 108};
-    for (unsigned i = 0; i < sizeof keys / sizeof *keys; ++i) {
-        int midi = keys[i];
-        note(0, midi, 127, zero);
-        play(0, zero, 12);
-        for (int n = 0; n < WINDOW; n += OP1_BLOCK)
-            ENGINE_sinecraft.render(OP1_VOICE(0), x + n, zero);
-        double early = partial(x, midi, 2) / partial(x, midi, 1);
-        play(0, zero, 180);
-        for (int n = 0; n < WINDOW; n += OP1_BLOCK)
-            ENGINE_sinecraft.render(OP1_VOICE(0), x + n, zero);
-        double held = partial(x, midi, 2) / partial(x, midi, 1);
-        CHECK(held > .12 && held < .8, "piano %d: octave/root %.2f", midi, held);
-        if (midi == 60) CHECK(held > .3 && held < .6, "middle C octave: %.2f", held);
-        if (midi >= 66) CHECK(early > 1.3 * held, "hammer %d: %.2f -> %.2f", midi, early, held);
+    Note reference, other;
+    for (int key = 0; key < 12; ++key) {
+        int mid = 60 + key;
+        capture(&reference, mid, zero, 127);
+        double early = partial(reference.body, mid, 2) / partial(reference.body, mid, 1);
+        double held = partial(reference.tail, mid, 2) / partial(reference.tail, mid, 1);
+        for (int midi = 48 + key; midi <= 96; midi += 12) {
+            if (midi == mid) continue;
+            capture(&other, midi, zero, 127);
+            double root = partial(other.tail, midi, 1);
+            double attack = partial(other.body, midi, 2) / partial(other.body, midi, 1);
+            double ratio = partial(other.tail, midi, 2) / root;
+            CHECK(root > 7500 && ratio > .12 && ratio < .8, "piano %d: root %.0f octave/root %.2f", midi, root, ratio);
+            CHECK(fabs(attack - early) < .04 && fabs(ratio - held) < .04,
+                  "piano %d octave/root drift: %.2f -> %.2f vs %.2f -> %.2f", midi, attack, ratio, early, held);
+        }
+    }
+}
+
+/* Same pitch class, velocity and elapsed time. Compare actual level curves
+ * through the attack and well into the tail, not just the loudest sample. */
+static void contour_checks(void)
+{
+    static const int16_t blend[8] = {13107, 4000, 15500, 18000};
+    const int16_t *cases[] = {zero, chime, nether, glitch, fuse, blend};
+    static const int windows[] = {24, 48, 64, 80, 96, 128, 128};
+    for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        const int16_t *k = cases[i];
+        for (int velocity = 58; velocity <= 118; velocity += 60) {
+            double ref[sizeof windows / sizeof *windows];
+            for (int oct = 0; oct <= 4; ++oct) {
+                int midi = 48 + 12 * oct;
+                note(0, midi, velocity, k);
+                for (unsigned j = 0; j < sizeof windows / sizeof *windows; ++j) {
+                    double level = play(0, k, windows[j]).rms;
+                    if (!oct) ref[j] = level;
+                    CHECK(level > 10 && fabs(20 * log10(level / ref[j])) < 1.5,
+                          "contour %u, note %d, velocity %d, stage %u: %.0f vs %.0f", i, midi, velocity, j, level, ref[j]);
+                }
+            }
+        }
     }
 }
 
@@ -186,8 +211,9 @@ static void chime_checks(void)
           mode(mid.body, 2.773) + mode(mid.body, 3.32) < 60, "missing or sustained wood contact");
     CHECK(mode(mid.onset, 1) < .75 * mode(mid.body, 1) &&
           partial(high.onset, 83, 1) > .84 * partial(high.body, 83, 1), "chime attack lost register response");
-    CHECK(partial(high.onset, 83, 6.585) > .28 * partial(high.onset, 83, 1) &&
-          partial(high.tail, 83, 1) < .6 * partial(low.tail, 60, 1), "short bars should strike brighter and fade faster");
+    CHECK(partial(high.onset, 83, 6.585) > .28 * partial(high.onset, 83, 1), "B5 lost the bright strike");
+    CHECK(fabs(partial(low.tail, 60, 1) / mode(mid.tail, 1) - 1) < .05,
+          "C4 and C5 should ring out together");
 }
 
 static void morph_checks(void)
@@ -197,9 +223,8 @@ static void morph_checks(void)
     capture(&bell, 72, chime, 127);
     capture(&synth, 72, nether, 127);
     capture(&other, 72, chime, 40);
-    CHECK(mode(piano.tail, 1) > .9 * mode(piano.body, 1) &&
-          mode(piano.body, 5) > 150 && mode(piano.body, 5) < .05 * mode(piano.body, 1),
-          "expected sustained strings and a quiet fifth harmonic");
+    CHECK(mode(piano.tail, 1) > 9000 && mode(piano.body, 5) > .05 * mode(piano.body, 1) &&
+          mode(piano.body, 5) < .09 * mode(piano.body, 1), "expected C4's sustained strings at C5");
     double strike = mode(bell.onset, 6.57);
     CHECK(strike > .35 * mode(bell.onset, 1) && mode(bell.tail, 6.57) < .06 * strike &&
           mode(bell.tail, 1) > 5500 && mode(bell.body, 2) > .13 * mode(bell.body, 1) &&
@@ -319,7 +344,7 @@ static void transition_check(void)
             for (int n = 0; n < OP1_BLOCK; ++n) hash = (hash ^ (uint16_t)out[n]) * 16777619u;
         }
     }
-    CHECK(hash == 0x1391e875u, "timbre transition audio changed: %08x", hash);
+    CHECK(hash == 0xd34e5baeu, "timbre transition audio changed: %08x", hash);
 }
 
 static void frame(const int16_t *k, const char *label, int preview)
@@ -392,6 +417,7 @@ int main(int argc, char **argv)
     pt_init();
     sound_checks();
     register_checks();
+    contour_checks();
     octave_checks();
     piano_checks();
     chime_checks();

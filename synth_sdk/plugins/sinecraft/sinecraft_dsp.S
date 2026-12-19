@@ -82,7 +82,7 @@
     R6 = R6 + R1 (NS);
     R1 = R1 + R0;
     R7 = R7 + R1 (NS);
-    R1 = [P5 + 72];
+    R1 = [P5 + 64];
     R7 = R7 + R1 (NS);
     R1 = R7 >> 19;
     P1 = R1;
@@ -133,8 +133,8 @@
     I0 = R0;
     R6 = R7;
 .if \spread
-    R3 = [P5 + 68];
-    R4 = [P5 + 72];
+    R3 = [P5 + 60];
+    R4 = [P5 + 64];
 .else
     R3 = \a;
     R4 = \b;
@@ -199,8 +199,7 @@
     W[I2++] = R0.L;
 .endm
 
-/* R7 initial sub phase, R3 ratio. The high strike and the extra
- * resonance of the lower bars vanish independently. */
+/* R7 initial sub phase, R3 ratio of the high strike. */
 .macro BAR
     R0 = R5 | R4;
     CC = R0 == 0;
@@ -241,8 +240,9 @@
 .Lskip_bar\@:
 .endm
 
-/* R7 gain Q22, R6 delta, R2 -crush. Signed low 12 bits are y - crushed. */
-.macro SHAPE crush
+/* R7 gain Q22, R6 delta, R2 -crush. Signed low 12 bits are y - crushed.
+ * R5 edge state, R4 pitch-relative slew. Differences need a full word. */
+.macro SHAPE crush, slew
     P0 = 128;
     LSETUP (.Lshape_b\@, .Lshape_e\@) LC0 = P0;
 .Lshape_b\@:
@@ -255,6 +255,14 @@
 .endif
     R1 = R7 >>> 7;
     R0.L = R0.L * R1.L (T);
+.if \slew
+    R0 = R0.L (X);
+    R1 = R5 >>> 15;
+    R0 = R0 - R1;
+    R0 *= R4;
+    R5 = R5 + R0 (NS);
+    R0 = R5 >>> 15;
+.endif
 .Lshape_e\@:
     W[I2++] = R0.L;
 .endm
@@ -340,7 +348,7 @@ _sc_tone:
     /* P3 now holds the voice; its stack slot can hold the /512 step. */
     [SP + 4] = R1;
     R0 = R0 + R1;
-    R2 = [P5 + 72];
+    R2 = [P5 + 64];
     R0 = R0 + R2 (NS);
     CC = R4 == 0;
     IF CC JUMP .Llow;
@@ -391,27 +399,41 @@ _sc_tone:
     PAIR SC_LOW_ROOT, SC_LOW_OCTAVE, 1
     R5 = [P5 + 48];
     R4 = [P5 + 52];
-    R3 = [P5 + 64];
-    BAR
-    R5 = [P5 + 56];
-    R4 = [P5 + 60];
-    R3 = SC_BELL;
+    R3 = [P5 + 56];
     BAR
     R0 = [SP++];
     I1 = R0;
     I2 = R0;
+    P2 = P3;
     P3 = [SP++];
     R7 = [P5 + 24];
     R6 = [P5 + 28];
     R2 = [P5 + 32];
     R2 = -R2;
+    R4 = [P5 + 68];
+    R3 = 32768 (Z);
+    CC = R4 == R3;
+    IF !CC JUMP .Lslew;
     CC = R2 == 0;
     IF !CC JUMP .Lcrush;
-    SHAPE 0
-    JUMP .Ldone;
+    SHAPE 0, 0
+    JUMP .Ltrack;
 .Lcrush:
-    SHAPE 1
+    SHAPE 1, 0
+.Ltrack:
+    R5 = R0.L (X);
+    R5 <<= 15;
+    JUMP .Ldone;
+.Lslew:
+    R5 = [P2 + 28];
+    CC = R2 == 0;
+    IF !CC JUMP .Lboth;
+    SHAPE 0, 1
+    JUMP .Ldone;
+.Lboth:
+    SHAPE 1, 1
 .Ldone:
+    [P2 + 28] = R5;
     R0 = P3;
     L2 = [SP++];
     L1 = [SP++];

@@ -10,7 +10,7 @@ From `synth_sdk/`, run `make -C plugins/sinecraft/demo run`. This builds and lau
 
 - Play the labeled piano keys with the mouse or computer keyboard. `Z` starts the low octave, `Q` the high octave. `←` / `→` transpose. Hold Space for sustain.
 - Drag knobs up or right, or scroll over them. Hold Shift for small changes. Double-click to return one knob to zero.
-- Enter toggles the four-bar loop. Play over it, change patches, or turn knobs during playback. Esc stops the loop and releases all keys.
+- Enter toggles the four-bar loop. Use ← / → during playback to transpose the next notes. Held notes finish at their original pitch. Esc stops the loop and releases all keys.
 - F1–F5 isolate the starting sound and each knob. Values are percentages:
 
 | Patch | Blue | Green | White | Red |
@@ -41,11 +41,11 @@ T1 is entirely visual. Shift stays on the normal engine control path; no alterna
 
 Particles, character motion, terrain highlights and drifting scenery follow the instrument signal before FX. Motion stops when the voices go quiet, even if the reverb is still ringing.
 
-The piano moves through three register-specific stages: felt contact, string bloom and sustain. Play B3 to hear the octave speak first, E4 for a gentler bloom, then B4 for a quick, clean attack. A soft strike slows the attack and excites fewer upper harmonics. Use a short T2 attack to hear the hammer or mallet; T2 decay and sustain set the piano tail.
+The piano moves through three stages: felt contact, string bloom and sustain. Play B3 and B4 to hear the octave speak first, then E4 and E5 for a gentler bloom. A soft strike slows the attack and excites fewer upper harmonics. Use a short T2 attack to hear the hammer or mallet; T2 decay and sustain set the piano tail.
 
-For Skeleton, try C4, C5 and B5 with white at maximum and the other knobs at zero. Listen for the longer low bar, the slower rise of C5 after the initial tap, and the short, bright B5. The mallet contact fades in the first fraction of a second; the closely spaced resonances keep moving as the note fades. Keep T2 attack short and sustain high to hear the full chime decay.
+For Skeleton, try C4, C5 and C6 with white at maximum and the other knobs at zero. Listen for the same slow rise after the initial tap, then try B in each octave for a quicker, brighter strike. Keep T2 attack short and sustain high to hear the full chime decay.
 
-To check the octave response, play the same phrase at the same velocity from C2 through C6. The piano keeps its root under the bass hammer and a softer octave behind the treble. Nether limits the speed of the beating as you go higher. At the top of the keyboard, Skeleton shifts strike energy into the lower mallet modes, and Herobrine uses shallower phase steps to keep the note audible when its fifth harmonic leaves the output band.
+Across octaves, each key shares the same piano and chime articulation. The oscillator follows the played pitch, while the timbre tables wrap smoothly back to the same profile an octave higher. Nether beats and Skeleton shimmer follow a narrower range of speeds, with detuning limited in the sub-bass. Blue rounds the edges of its steps over a fraction of a cycle. At the top of the keyboard the engine eases back phase modulation and shifts strike energy to modes that still fit in the output band.
 
 ## Build and check
 

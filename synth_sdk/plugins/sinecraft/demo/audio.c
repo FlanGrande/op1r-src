@@ -104,12 +104,13 @@ static void sequence(void)
     };
     if (cursor % STEP_FRAMES == 0) {
         int i = cursor / STEP_FRAMES;
+        int shift = (octave - 3) * 12;
         if (!(i % 8)) for (int j = 0; j < 3; j++) {
             release(PLAYER + j);
-            press(PLAYER + j, chords[i / 8][j], 79 - 6 * j);
+            press(PLAYER + j, chords[i / 8][j] + shift, 79 - 6 * j);
         }
         if (tune[i] || !(i % 2)) release(PLAYER + 3);
-        if (tune[i]) press(PLAYER + 3, tune[i], 93 + 4 * (i % 5));
+        if (tune[i]) press(PLAYER + 3, tune[i] + shift, 93 + 4 * (i % 5));
     }
     cursor = (cursor + FRAMES) % (STEP_FRAMES * LOOP_STEPS);
 }
