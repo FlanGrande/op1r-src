@@ -111,6 +111,7 @@ _Static_assert(OP1_BLOCK == 128 && offsetof(Voice, phase) == 4 &&
 /* Return the pitch scan result: steady /512 increment, or -1 for a glide. */
 extern int sc_tone(Voice *, int16_t *, const Tone *);
 extern void sc_hiss(Voice *, int16_t *, int hiss, int gain, int delta);
+extern uint32_t sc_contact(uint32_t rng, int16_t *out, int gain, int delta);
 _Static_assert(sizeof(Layer) == 20 && offsetof(Layer, glide) == 16, "Blackfin layer layout");
 extern void sc_layers(const Layer *, int16_t *, const int16_t *, int count);
 
@@ -672,6 +673,9 @@ static __attribute__((noinline)) void resonate(Control *c, int16_t *out, const i
     int noise = op1_mul16(tap, 434);
     if (noise || s->noise) {
         int gain = s->noise * OP1_BLOCK, delta = noise - s->noise;
+#ifdef SC_NATIVE
+        s->rng = sc_contact(s->rng, out, gain, delta);
+#else
         uint32_t rng = s->rng;
         for (int n = 0; n < OP1_BLOCK; ++n) {
             rng = rng * 1664525u + 1013904223u;
@@ -679,6 +683,7 @@ static __attribute__((noinline)) void resonate(Control *c, int16_t *out, const i
             out[n] = op1_sat16(out[n] + op1_mul16((int)(rng >> 16)-32768, gain >> 7));
         }
         s->rng = rng;
+#endif
         s->noise = noise;
     } else if (s->tap) s->rng = s->rng * 0x8969e201u + 0x7b1ed280u;
 }

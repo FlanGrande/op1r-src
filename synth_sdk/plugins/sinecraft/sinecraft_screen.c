@@ -154,25 +154,37 @@ static void flow(int x, int top, int bottom, int length, int offset, int color)
     if (end > span) fill_q(OP1_Q10(x), OP1_Q10(top), FINE, end-span, color);
 }
 
-static void ceiling(int t)
+/* The left ceiling and its teeth cover moving ash. The right half can be
+ * drawn into the same cached picture as the stationary fortress walls. */
+static void ceiling_right(int t)
 {
-    /* Broken netherrack ceiling, glowstone teeth and two falling lava seams. */
     int rock = reveal(BRICK,t), hot = reveal(LAVA,t), glow = reveal(EMBER,t);
-    TERRAIN(4,21,FAR_BLOCK,rock,MEDIUM,
-        -4,-1,-6,-2,11,1,5,1,-2,-1,-1,-5,-2,7,1,-4,-1,8,1,1,-3,-1,9,1,1,-4,-1,-1,9,1,4,1,3);
-    PATH(0,0,hot,FINE, 31,15,31,24,37,24,37,15, UP, 112,18,118,18,118,21,124,21,
-         UP, 154,12,154,18,160,18,160,21,166,21,166,12, UP, 280,9,280,18,286,18,286,9);
-    fill(33,18,2,4,glow); fill(156,14,3,3,glow); fill(162,16,2,3,glow);
+    line(196,9,196,12,MEDIUM,rock);
+    TERRAIN(196,12,FAR_BLOCK,rock,MEDIUM, 1,-3,-1,9,1,1,-4,-1,-1,9,1,4,1,3);
+    PATH(0,0,hot,FINE, 280,9,280,18,286,18,286,9);
     fill(282,11,2,5,glow);
+}
+
+static void ceiling_left(int t)
+{
+    int rock = reveal(BRICK,t), hot = reveal(LAVA,t), glow = reveal(EMBER,t);
+    TERRAIN(4,21,FAR_BLOCK,rock,MEDIUM, -4,-1,-6,-2,11,1,5,1,-2,-1,-1,-5,-2,7,1,-4,-1,8,1);
+    PATH(0,0,hot,FINE, 31,15,31,24,37,24,37,15, UP, 112,18,118,18,118,21,124,21,
+         UP, 154,12,154,18,160,18,160,21,166,21,166,12);
+    fill(33,18,2,4,glow); fill(156,14,3,3,glow); fill(162,16,2,3,glow);
 }
 
 static void dust(int t, unsigned ash)
 {
     static const uint16_t dust[][2] = {{10,28},{45,41},{68,19},{92,38},{118,26},{136,12},
         {184,26},{204,38},{231,28},{254,42},{290,34},{307,53},{277,42},{97,58},{205,55}};
+    int color = mix(WHITE,EMBER,t);
+    /* ash arrives in 0..11. Advance by five for the next speck. */
     for (unsigned i = 0; i < sizeof dust / sizeof dust[0]; ++i) {
-        int dy = (int)((ash + i*5) % 12) * t >> 8;
-        fill(dust[i][0], dust[i][1]-dy, 1, i % 3 ? 1 : 2, mix(WHITE,EMBER,t));
+        int dy = (int)ash * t >> 8;
+        fill(dust[i][0], dust[i][1]-dy, 1, i % 3 ? 1 : 2, color);
+        ash += 5;
+        if (ash >= 12) ash -= 12;
     }
 }
 
@@ -183,17 +195,30 @@ static void peaks(int t)
     TERRAIN(196,72,FAR_BLOCK,ridge,FINE, -3,-1,-2,-1,3,-2,-1,-1,-2,-1,-1,4,1,1,1,1,1,1,1,7,1,2);
 }
 
-static void fortress(int t)
+static void basalt_left(int t)
 {
-    int basalt = reveal(0x922942,t), rim = reveal(0xe24055,t), fire = reveal(EMBER,t);
-    /* Sheer basalt columns on the left, bridge spanning the right ravine. */
-    TERRAIN(4,66,FAR_BLOCK,basalt,MEDIUM, -19,-1,-1,-1,-1,4,1,1,1,1,-3,-1,-1,2,1,1);
+    TERRAIN(4,66,FAR_BLOCK,reveal(0x922942,t),MEDIUM, -19,-1,-1,-1,-1,4,1,1);
+}
+
+static void walls(int t)
+{
+    int basalt = reveal(0x922942,t), rim = reveal(0xe24055,t);
+    line(91,57,91,60,MEDIUM,basalt);
+    TERRAIN(91,60,FAR_BLOCK,basalt,MEDIUM, 1,1,-3,-1,-1,2,1,1);
     TERRAIN(196,60,FAR_BLOCK,basalt,MEDIUM, 10,1,1,-2,-1,-1,5,1,1,-2,-1,-1,12);
-    PATH(0,0,rim,FINE, 196,54,208,54, UP, 229,54,292,54, UP, 313,54,316,54);
     for (int x = 208; x <= 292; x += 84) {
         TERRAIN(x,36,FAR_BLOCK,rim,MEDIUM, 1,-2,1,-2,1);
-        PATH(x,0,rim,MEDIUM, 0,36,0,54, UP, 21,36,21,54);
         PATH(x,0,basalt,FINE, 3,60,3,75, UP, 18,60,18,75);
+    }
+}
+
+/* Keep these in front of the two lava dashes and drifting embers. */
+static void bridge(int t)
+{
+    int rim = reveal(0xe24055,t), fire = reveal(EMBER,t);
+    PATH(0,0,rim,FINE, 196,54,208,54, UP, 229,54,292,54, UP, 313,54,316,54);
+    for (int x = 208; x <= 292; x += 84) {
+        PATH(x,0,rim,MEDIUM, 0,36,0,54, UP, 21,36,21,54);
         fill(x+5,46,2,5,fire); fill(x+14,46,2,5,fire);
     }
 }
@@ -230,9 +255,8 @@ static void fungi(int t)
 
 /* The two grids share an origin at (4,3). Leave channels open under the
  * waterfalls, including during the transition to lava. */
-static void valley(int heat, int hills)
+static void ledge(int heat)
 {
-    if (hills < 128) peaks(hills); else fortress(hills);
     int back = convert(heat, 46), far = mix(0x307268, 0xad293f, back);
     /* Break the far ledge at the trunk, including when it becomes a stem. */
     int trees = convert(heat, 76);
@@ -243,6 +267,14 @@ static void valley(int heat, int hills)
     TERRAIN(58,78,FAR_BLOCK,far,FINE, -1,6,7,9);
     TERRAIN(196,84,FAR_BLOCK,far,FINE, -7,-1,-5,6,7);
     line(307,78,316,78,FINE,far);
+}
+
+static void valley(int heat, int hills)
+{
+    if (hills < 128) peaks(hills);
+    else { basalt_left(hills); walls(hills); bridge(hills); }
+    ledge(heat);
+    int trees = convert(heat, 76);
     if (trees < 128) grove(trees); else fungi(trees);
 }
 
@@ -329,9 +361,21 @@ static void daylight(void)
     stars(0);
 }
 
+static void nether_static(void *scr)
+{
+    /* No clock or meter inputs here. The left ridge hides falling lava,
+     * the left ceiling covers ash, and the bridge crosses both. */
+    (void)scr;
+    ceiling_right(256);
+    walls(256);
+    ledge(256);
+}
+
 static void backdrop(void *scr, int dt, int heat, int hills, int white)
 {
     int t = convert(heat,8);
+    /* The far ledge is the last cached colour to settle (46 + 64). */
+    int cached_nether = heat >= 110 && layer[GREEN_BANK];
     int bank = heat <= 115 ? GREEN_BANK : heat >= 179 ? RED_BANK : -1;
     int land = heat <= 176 ? GRASS : heat >= 240 ? ROCK : -1;
     int mask = 0;
@@ -350,21 +394,29 @@ static void backdrop(void *scr, int dt, int heat, int hills, int white)
         op1_screen_draw_cached(scr,dt,0);
         if (!layer[DAY]) daylight();
     } else {
-        op1_screen_draw(scr,dt);
+        /* op1r keys its cache by (screen, first live SVG node). The bank
+         * starts the lower layers, disjoint from the fixed upper art.
+         * It also distinguishes this prefix from the all-SVG day cache. */
+        if (cached_nether) {
+            op1_screen_cached_extra(nether_static);
+            op1_screen_draw_cached(scr,dt,layer[GREEN_BANK]);
+        } else op1_screen_draw(scr,dt);
         dust(t,clock_ms / 100 % 12);
         if (t < 128) stars(t);
         else {
             int open = hills > 128 ? hills-128 : 0;
             int left = 47 + (18*open >> 7), right = 43 + (10*open >> 7);
             int hot = reveal(LAVA,t), glow = reveal(EMBER,t);
-            ceiling(t);
+            ceiling_left(t);
+            if (!cached_nether) ceiling_right(t);
             line(52,10,52,left,MEDIUM,hot); line(58,10,58,left,MEDIUM,hot);
             line(247,19,247,right,MEDIUM,hot); line(253,19,253,right,MEDIUM,hot);
             flow(55,10,left,10,340,glow);
             flow(250,19,right,7,880,glow);
         }
     }
-    if (hills || !layer[VALLEY]) valley(heat,hills);
+    if (cached_nether) { basalt_left(256); bridge(256); fungi(convert(heat,76)); }
+    else if (hills || !layer[VALLEY]) valley(heat,hills);
     if (t < 128) {
         clouds(t,(op1_sin(clock_ms >> 2) * 6) >> 15);
         moon(t,white);
@@ -414,6 +466,117 @@ static void creeper(int amount)
     }
     fill_q(cx-u,cy,2*u,2*u,c);
     fill_q(cx-2*u,cy+u,u,2*u,c); fill_q(cx+u,cy+u,u,2*u,c);
+}
+
+/* Blaze uses the same fractional grid as Creeper. Move the smoke with
+ * the sound clock, including while green changes the apparent distance. */
+enum { FLARE = 0xffe549, OCHRE = 0xc36a16, COAL = 0x893719, CHARCOAL = 0x42424c };
+
+static void blaze_smoke(int cx, int cy, int u)
+{
+    /* Both plumes repeat this 12-puff pattern. Avoid software remainders
+     * in the particle loop on the BF524. Sizes are in half units. */
+    static const int8_t puff[][2] = {
+        {-2,3},{1,4},{0,5},{2,3},{0,4},{-3,5},
+        {1,3},{0,4},{3,5},{-1,3},{2,4},{-1,5}
+    };
+    unsigned tick = clock_ms >> 2;
+    unsigned phase = clock_ms*3u;
+    int shoulder = OP1_Q10(96-lift);
+    for (int i = 0; i < 24; ++i) {
+        /* Two staggered plumes: between the rods and above the crown. */
+        int high = i < 12;
+        const int8_t *p = puff[high ? i : i-12];
+        int t = (tick + i*107) & 255;
+        int dx = (op1_sin(phase + i*1877) * u) >> 15;
+        int x = cx + p[0]*u + dx;
+        int y = cy + (high ? -4 : 15)*u - (t * (high ? 7 : 12)*u >> 8);
+        int size = p[1]*u/2;
+        int grey = i%2 ? 0x636370 : CHARCOAL;
+        if (t > 192) grey = mix(grey,BLACK,(t-192)*4);
+        int left = x-size/2, width = size;
+        if (y+size/2 >= shoulder && left+width > OP1_Q10(96)) width = OP1_Q10(96)-left;
+        if (width > 0) fill_q(left,y-size/2,width,size,grey);
+        if (high && (i & 1)) fill_q(x+u,y-u,u,u,grey);
+    }
+}
+
+/* Four rods in each of three counter-rotating rings. The back half is
+ * darker and passes behind the head. Narrow black borders cut the lava
+ * and fortress strokes out of the gold. */
+static void blaze_rods(int cx, int cy, int u, int front, const int16_t orbit[3][4])
+{
+    static const int8_t radius[] = {15,11,5}, depth[] = {8,3,2};
+    int w = front ? u*3/2 : u*5/4;
+    int tip = front ? mix(FLARE,WHITE,pulse >> 1) : GOLD;
+    int shoulder = OP1_Q10(96-lift);
+    for (int ring = 0; ring < 3; ++ring) {
+        int rx = radius[ring]*u, ry = depth[ring]*u;
+        for (int i = 0; i < 4; ++i) {
+            int z = orbit[ring][i];
+            if ((z >= 0) != front) continue;
+            int x = cx + ((orbit[ring][(i+1)&3] * rx) >> 16);
+            int y = cy + (1+ring*5)*u + ((z * ry) >> 16);
+            int h = u*9/2;
+            /* Stay behind the moving sleeve, even at full green. */
+            if (x+w/2 >= OP1_Q10(96) && y+h > shoulder) h = shoulder-y;
+            if (h <= 0) continue;
+            x -= w/2;
+            /* The head will cover the entire rear rod, including its
+             * border. Leave a full pixel for antialiasing on either side. */
+            if (!front && !ring && x >= cx-5*u+1792 && x+w <= cx+5*u-1792 &&
+                y+h <= cy+4*u-1792) continue;
+            fill_q(x-768,y-768,w+1536,h+1536,BLACK);
+            fill_q(x,y,w,h,front ? OCHRE : COAL);
+            /* floor(2h/3) exactly for h <= 18*1024. */
+            fill_q(x,y,w,(h*43691) >> 16,front ? GOLD : OCHRE);
+            fill_q(x,y,w,u,tip);
+        }
+    }
+}
+
+static void blaze(int amount)
+{
+    int u = travel(2,4,amount);
+    int cx = travel(76,82,amount), cy = travel(66,54,amount) + (op1_sin(clock_ms*3u) >> 4);
+    int x = cx-3*u, y = cy-4*u;
+    /* The next rod's depth is this one's cosine. Share all 12 samples
+     * between front and back without assuming a perfectly symmetric LUT. */
+    static const int8_t speed[] = {3,-4,5};
+    int16_t orbit[3][4];
+    for (int ring = 0; ring < 3; ++ring) {
+        unsigned phase = clock_ms*speed[ring] + 350 + ring*623;
+        for (int i = 0; i < 4; ++i) orbit[ring][i] = op1_sin(phase + i*2048);
+    }
+    blaze_smoke(cx,cy,u);
+    blaze_rods(cx,cy,u,0,orbit);
+    /* A shallow left face and lid mirror the Ghast's cube. */
+    fill_q(x-2*u,y-u,10*u,9*u,BLACK);
+    stroke((op1_pt){x,y},(op1_pt){x-2*u,y-u},MEDIUM,GOLD);
+    stroke((op1_pt){x-2*u,y-u},(op1_pt){x+6*u,y-u},MEDIUM,GOLD);
+    stroke((op1_pt){x+6*u,y-u},(op1_pt){x+8*u,y},MEDIUM,GOLD);
+    stroke((op1_pt){x-2*u,y-u},(op1_pt){x-2*u,y+7*u},MEDIUM,OCHRE);
+    stroke((op1_pt){x-2*u,y+7*u},(op1_pt){x,y+8*u},MEDIUM,COAL);
+    square_q(x,y,8*u,BOLD,FLARE);
+    fill_q(x+u,y,2*u,u,GOLD);
+    fill_q(x+5*u,y,u,2*u,GOLD);
+    fill_q(x,y+3*u,8*u,2*u,OCHRE);
+    for (int i = 0; i < 2; ++i) {
+        int eye = x + (1+4*i)*u;
+        fill_q(eye,y+3*u,2*u,u,WHITE);
+        fill_q(eye+u,y+3*u,u,u,BLACK);
+    }
+    fill_q(x+u,y+5*u,6*u,u,COAL);
+    fill_q(x+3*u,y+5*u,2*u,2*u,BLACK);
+    fill_q(x,y+6*u,2*u,u,OCHRE);
+    fill_q(x+6*u,y+6*u,2*u,u,OCHRE);
+    fill_q(x+2*u,y+7*u,4*u,u,COAL);
+    /* A few foreground wisps break the top edge, never the eyes. */
+    int rise = (clock_ms / 130) % 4;
+    fill_q(x+2*u,y-(1+rise)*u,2*u,2*u,CHARCOAL);
+    fill_q(x+4*u,y-((rise+2)%4)*u,u,u,0x62626c);
+    fill_q(x-2*u,y+u-rise*u,u,u,0x62626c);
+    blaze_rods(cx,cy,u,1,orbit);
 }
 
 /* Draw a strip parallel to the shaft. The sprite's fixed 18:7 slope
@@ -650,9 +813,13 @@ static void update(void *scr, int dt)
     highlights(heat);
     shore(heat);
     flames(convert(heat,176));
-    creeper(green);
-    if (hills >= 128) ghast(white);
-    else if (white) archer(white);
+    if (hills >= 128) {
+        blaze(green);
+        ghast(white);
+    } else {
+        creeper(green);
+        if (white) archer(white);
+    }
     portrait((k[0] + 127) >> 7);
     if (active) for (int i = 0; i < OP1_VOICES; ++i) if (age[i] < 840) {
         int x = (i & 1) ? 197 + i * 5 : 119 - i * 5;

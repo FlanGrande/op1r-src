@@ -35,7 +35,7 @@ T1 is entirely visual. Shift stays on the normal engine control path; no alterna
 | Control | Sound | Display |
 |---|---|---|
 | Blue · Herobrine | Stepped phase modulation adds digital harmonics. Past halfway the steps get coarser and the sound blends into 4-bit crunch. | Blue irises bleach white, then the portrait breaks into strips. |
-| Green · Creeper | Filtered fuse hiss with scattered sparks. It fades with the pitched sound. | The Creeper grows smoothly as it approaches from the left ridge. |
+| Green · Creeper | Filtered fuse hiss with scattered sparks. It fades with the pitched sound. | Green brings the Creeper closer in the Overworld. At the fortress it brings a hovering Blaze closer instead, with twelve orbiting rods and rising smoke. |
 | White · Skeleton | A woody mallet tap leads into a shimmering chime. A soft companion octave and two close, stretched double octaves ring out behind the strike. Hard hits bring out the high overtone. | In the Overworld, the moon arcs and an arrow flies from the bow. At the fortress, the Ghast rests with closed eyes at zero. Turn white to open its red eyes and send a growing fireball toward Steve. Both shots stop eight units short. |
 | Red · Nether | A sustained synth with a soft onset, three close pitches around the root and two around the octave. Their beating gives the sound movement. | Sky closes into a cavern. Stepped peaks give way to basalt and a fortress, trees to crimson fungi, water to lava. |
 
@@ -62,7 +62,7 @@ make -C plugins/sinecraft/demo check previews
 
 The SDK check uses ASan and UBSan. Install pycairo or cairocffi for `sinecraft_screen.png`. The SDK's `sinecraft.wav` is a short raw voice test. `previews` renders the same original phrase through each patch, including release, and writes `sinecraft-panel.png`. All previews go to `harness/out/sinecraft/`.
 
-The OP-1 uses SVG layers for stationary scenery and draws moving parts over them. Only the fixed Overworld palette uses the whole-picture cache. The desktop demo draws the same geometry directly. After editing static artwork in `sinecraft_screen.c`, regenerate the bundled SVG from `synth_sdk/` before running the checks:
+The OP-1 caches the fixed Overworld SVG and, once the Nether's far ledge settles, captures the stationary cavern and fortress strokes with `op1_screen_cached_extra`. The first live SVG node (`green_bank`) distinguishes the Nether cache from the full Overworld picture. Keep the day and valley groups before the banks. The bridge, left ridge and left ceiling remain live to cover the lava and ash in the correct order. The desktop demo draws the same geometry directly. After editing static artwork in `sinecraft_screen.c`, regenerate the bundled SVG from `synth_sdk/` before running the checks:
 
 ```sh
 mkdir -p harness/build
@@ -83,7 +83,7 @@ The SVG check enforces R246's limit of four fractional digits on the generated g
 
 ### Native DSP regression test
 
-The OP-1 build uses `sinecraft_dsp.S`. Desktop builds and Blackfin builds with `-DSC_C_REF` use the C reference. The native code selects steady or gliding pitch once per block. Blue's lookup table stores the exact phase offsets for the 32 possible quantizer intervals; it does not approximate the waveform.
+The OP-1 build uses `sinecraft_dsp.S`. Desktop builds and Blackfin builds with `-DSC_C_REF` use the C reference. The native code selects steady or gliding pitch once per block. For steady pitch the string and unison pairs multiply their increments once per block. A root-and-octave pass skips the silent third harmonic on clean chimes. Blue's lookup table stores the exact phase offsets for the 32 possible quantizer intervals; it does not approximate the waveform.
 
 From `synth_sdk/`, with the Docker toolchain above and GNU's Blackfin simulator (tested with GDB 14.2):
 

@@ -121,6 +121,17 @@
     W[I2++] = R2.L;
 .endm
 
+/* Apply the low-root and low-octave offsets to either the starting phases
+ * or their steady increments. R0 holds the corresponding drift term. */
+.macro SPREAD_PAIR a, b
+    R1 = R0 << 2;
+    R1 = R1 - R0 (NS);
+    \a = \a - R1 (NS);
+    R1 = R0 << 3;
+    R1 = R1 - R0 (NS);
+    \b = \b - R1 (NS);
+.endm
+
 /* Optional string and synth pairs. R7 retains the block's starting /512
  * phase for both passes. Use the pitch vector even on a one-sample glide. */
 .macro PAIR a, b, spread=0
@@ -129,6 +140,45 @@
     R0 = [SP];
     I1 = R0;
     I2 = R0;
+    /* A constant pitch lets us distribute both multipliers across the
+     * phase sum once per block. All arithmetic wraps modulo 2^32. */
+    R0 = [SP + 4];
+    CC = R0 < 0;
+    IF CC JUMP .Lpair_glide\@;
+    R6 = R7;
+    R2 = R7;
+    R3 = \a;
+    R4 = \b;
+    R6 *= R3;
+    R2 *= R4;
+    R3 *= R0;
+    R4 *= R0;
+.if \spread
+    R0 = [P5 + 60];
+    SPREAD_PAIR R6, R2
+    R0 = [P5 + 64];
+    SPREAD_PAIR R3, R4
+.endif
+    R6 = R6 + R3 (NS);
+    P0 = 128;
+    LSETUP (.Lfixed_b\@, .Lfixed_e\@) LC0 = P0;
+.Lfixed_b\@:
+    R2 = R2 + R4 (NS);
+    R0 = R6 >> 19;
+    R1 = R2 >> 19;
+    P1 = R0;
+    P2 = R1;
+    P1 = P4 + (P1 << 1);
+    P2 = P4 + (P2 << 1);
+    R0.L = W[P1];
+    R0.H = W[P2];
+    R0.H = R0.H * R5.H, R0.L = R0.L * R5.L (T) || R1.L = W[I1++] || NOP;
+    R0.L = R0.L + R0.H (NS);
+    R0.L = R0.L + R1.L (NS);
+.Lfixed_e\@:
+    R6 = R6 + R3 (NS) || W[I2++] = R0.L || NOP;
+    JUMP .Lskip_pair\@;
+.Lpair_glide\@:
     R0 = [P5 + 4];
     I0 = R0;
     R6 = R7;
@@ -181,22 +231,26 @@
 .Lskip_pair\@:
 .endm
 
-/* R6/R3 phase and step, R5/R4 gain and step. Shared by the pre-crush
- * bars and the post-crush mallet and resonance passes. */
+/* R6/R3 phase and step, R5/R4 gain and step. Convert the ramp from
+ * Q22 to Q31 once: R5.H is then exactly gain >> 7, without a shift
+ * per sample. Layer and bar gains stay in [0,32767] at both ends. */
 .macro RAMP
+    R5 <<= 9;
+    R4 <<= 9;
+    /* Advance with the store. Only this local phase goes one step past
+     * the block; there is no lookahead read or persistent phase update. */
+    R6 = R6 + R3 (NS);
     P0 = 128;
     LSETUP (.Lsteady_b\@, .Lsteady_e\@) LC0 = P0;
 .Lsteady_b\@:
-    R6 = R6 + R3 (NS) || R2.L = W[I1++] || NOP;
-    R0 = R6 >> 19;
+    R0 = R6 >> 19 || R2.L = W[I1++] || NOP;
     P1 = R0;
     P1 = P4 + (P1 << 1);
-    R5 = R5 + R4 (NS);
-    R1 = R5 >>> 7 || R0.L = W[P1] || NOP;
-    R0.L = R0.L * R1.L (T);
+    R5 = R5 + R4 (NS) || R0.L = W[P1] || NOP;
+    R0.L = R0.L * R5.H (T);
     R0.L = R0.L + R2.L (S);
 .Lsteady_e\@:
-    W[I2++] = R0.L;
+    R6 = R6 + R3 (NS) || W[I2++] = R0.L || NOP;
 .endm
 
 /* R7 initial sub phase, R3 ratio of the high strike. */
@@ -220,6 +274,8 @@
     R0 = [P5 + 4];
     I0 = R0;
     R6 = R7;
+    R5 <<= 9;
+    R4 <<= 9;
     P0 = 128;
     LSETUP (.Lbar_b\@, .Lbar_e\@) LC0 = P0;
 .Lbar_b\@:
@@ -231,16 +287,15 @@
     R0 >>= 19;
     P1 = R0;
     P1 = P4 + (P1 << 1);
-    R5 = R5 + R4 (NS);
-    R1 = R5 >>> 7 || R0.L = W[P1] || NOP;
-    R0.L = R0.L * R1.L (T);
+    R5 = R5 + R4 (NS) || R0.L = W[P1] || NOP;
+    R0.L = R0.L * R5.H (T);
     R0.L = R0.L + R2.L (S);
 .Lbar_e\@:
     W[I2++] = R0.L;
 .Lskip_bar\@:
 .endm
 
-/* R7 gain Q22, R6 delta, R2 -crush. Signed low 12 bits are y - crushed.
+/* R7 gain Q31, R6 delta, R2 -crush. Signed low 12 bits are y - crushed.
  * R5 edge state, R4 pitch-relative slew. Differences need a full word. */
 .macro SHAPE crush, slew
     P0 = 128;
@@ -253,8 +308,7 @@
     R1.L = R1.L * R2.L (T);
     R0.L = R0.L + R1.L (NS);
 .endif
-    R1 = R7 >>> 7;
-    R0.L = R0.L * R1.L (T);
+    R0.L = R0.L * R7.H (T);
 .if \slew
     R0 = R0.L (X);
     R1 = R5 >>> 15;
@@ -298,7 +352,33 @@ _sc_tone:
     IF !CC JUMP .Lbent;
     CC = R5 == 0;
     IF CC JUMP .Lpure;
+    R0 = R5 >> 16;
+    CC = R0 == 0;
+    IF CC JUMP .Loctave;
     CARRIER 0
+    JUMP .Lmix;
+.Loctave:
+    /* Skeleton has only root + octave here. The top 12 bits after
+     * doubling the phase index the even sine entries (2 * truncated p). */
+    R6 = PACK(R5.L, R6.L);
+    P0 = 128;
+    LSETUP (.Loct_b, .Loct_e) LC0 = P0;
+.Loct_b:
+    R0 = [I0++];
+    R7 = R7 + R0 (NS);
+    R0 = R7 >> 19;
+    R1 = R7 << 1;
+    P1 = R0;
+    R1 >>= 20;
+    P2 = R1;
+    P1 = P4 + (P1 << 1);
+    P2 = P4 + (P2 << 2);
+    R0.L = W[P1];
+    R0.H = W[P2];
+    R0.H = R0.H * R6.H, R0.L = R0.L * R6.L (T);
+    R0.L = R0.L + R0.H (NS);
+.Loct_e:
+    W[I1++] = R0.L;
     JUMP .Lmix;
 .Lpure:
     /* No upper harmonics in the carrier, e.g. the chime tail. */
@@ -408,6 +488,8 @@ _sc_tone:
     P3 = [SP++];
     R7 = [P5 + 24];
     R6 = [P5 + 28];
+    R7 <<= 9;
+    R6 <<= 9;
     R2 = [P5 + 32];
     R2 = -R2;
     R4 = [P5 + 68];
@@ -476,6 +558,8 @@ _sc_layers:
     JUMP .Llayer_end;
 .Llayer_glide:
     I0 = R0;
+    R5 <<= 9;
+    R4 <<= 9;
     P0 = 128;
     LSETUP (.Llayer_gb, .Llayer_ge) LC0 = P0;
 .Llayer_gb:
@@ -484,9 +568,8 @@ _sc_layers:
     R0 = R6 >> 19 || R2.L = W[I1++] || NOP;
     P1 = R0;
     P1 = P4 + (P1 << 1);
-    R5 = R5 + R4 (NS);
-    R1 = R5 >>> 7 || R0.L = W[P1] || NOP;
-    R0.L = R0.L * R1.L (T);
+    R5 = R5 + R4 (NS) || R0.L = W[P1] || NOP;
+    R0.L = R0.L * R5.H (T);
     R0.L = R0.L + R2.L (S);
 .Llayer_ge:
     W[I2++] = R0.L;
@@ -501,9 +584,48 @@ _sc_layers:
     RTS;
     .size _sc_layers, .-_sc_layers
 
+/* uint32_t sc_contact(uint32_t rng, int16_t *out, int gain, int delta)
+ * Both noise loops flip bit 31 at the boundaries. An odd LCG multiplier
+ * preserves that offset modulo 2^32. R0.H is now centered noise; return
+ * the original sequence so later contacts agree with the C reference. */
+    .align 4
+    .global _sc_contact
+    .type _sc_contact, STT_FUNC
+_sc_contact:
+    R3 = [SP + 12];
+    [--SP] = (R7:4);
+    [--SP] = L0;
+    [--SP] = L1;
+    R4 = 0;
+    L0 = R4;
+    L1 = R4;
+    I0 = R1;
+    I1 = R1;
+    R4.H = 0x19;
+    R4.L = 0x660d;
+    R5.H = 0x3c6e;
+    R5.L = 0xf35f;
+    BITTGL(R0,31);
+    R2 <<= 9;
+    R3 <<= 9;
+    P0 = 128;
+    LSETUP (.Lcontact_b, .Lcontact_e) LC0 = P0;
+.Lcontact_b:
+    R0 *= R4;
+    R2 = R2 + R3 (NS) || R1.L = W[I0++] || NOP;
+    R0 = R0 + R5 (NS);
+    R6.L = R0.H * R2.H (T);
+    R1.L = R1.L + R6.L (S);
+.Lcontact_e:
+    W[I1++] = R1.L;
+    BITTGL(R0,31);
+    L1 = [SP++];
+    L0 = [SP++];
+    (R7:4) = [SP++];
+    RTS;
+    .size _sc_contact, .-_sc_contact
+
 /* void sc_hiss(Voice *v, int16_t *out, int hiss, int gain, int delta)
- * Flip bit 31 at the boundaries: an odd LCG multiplier preserves that
- * offset modulo 2^32. Signed rng >> 16 now directly gives centered noise.
  * Keep the air - bass difference wide; use the saturating halfword add
  * only at the very end, just as the reference does. */
     .align 4
@@ -525,6 +647,8 @@ _sc_hiss:
     R2 = [P0 + 24];
     R6 = [SP + 36];
     R5 = [SP + 40];
+    R6 <<= 9;
+    R5 <<= 9;
     BITTGL(R7,31);
     P1.H = 0x19;
     P1.L = 0x660d;
@@ -549,8 +673,7 @@ _sc_hiss:
     R0 *= R4;
     R6 = R6 + R5 (NS);
     R0 >>>= 15;
-    R1 = R6 >>> 7;
-    R0.L = R0.L * R1.L (T) || R1.L = W[I0++] || NOP;
+    R0.L = R0.L * R6.H (T) || R1.L = W[I0++] || NOP;
     R0.L = R0.L + R1.L (S);
 .Lnoise_e:
     W[I1++] = R0.L;

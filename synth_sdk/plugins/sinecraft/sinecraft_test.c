@@ -442,6 +442,8 @@ static void screen_checks(int preview)
     const int16_t launch[8] = {0, 0, 1, MAX}, fireball[8] = {0, 0, MAX, MAX};
     frame(launch, "Nether / Ghast launch", preview);
     frame(fireball, "Nether / fireball", preview);
+    const int16_t blaze[8] = {0, MAX, 0, MAX};
+    frame(blaze, "Nether / smoky Blaze", preview);
     for (int i = 0; i < OP1_VOICES; i++) {
         note(i, 52 + i * 3, 115, all);
         play(i, all, 19);
