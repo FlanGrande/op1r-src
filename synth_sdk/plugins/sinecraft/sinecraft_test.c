@@ -6,11 +6,25 @@ enum { MAX = 32767 };
 static const int16_t zero[8] = {0}, chime[8] = {0, 0, MAX}, fuse[8] = {0, MAX},
     glitch[8] = {MAX}, nether[8] = {0, 0, 0, MAX}, all[8] = {MAX, MAX, MAX, MAX};
 
+static void set_pitch(int midi)
+{
+    int32_t inc = pt_inc(midi, OP1_VOICE_RATE);
+    for (int n = 0; n < OP1_BLOCK; ++n) host_pitch_inc[n] = inc;
+}
+
 static void note(int slot, int midi, int vel, const int16_t *k)
 {
     host_voice_vel[slot] = vel << 8;
-    for (int n = 0; n < OP1_BLOCK; ++n) host_pitch_inc[n] = pt_inc(midi, OP1_VOICE_RATE);
+    set_pitch(midi);
     ENGINE_sinecraft.note_on(OP1_VOICE(slot), k);
+}
+
+/* For octave and crossfade comparisons advance a whole strike cycle.
+ * Only the last note_on before a render becomes audible. */
+static void matched_note(int midi, int vel, const int16_t *k)
+{
+    note(0, midi, vel, k);
+    for (int i = 1; i < SC_CONTACTS; ++i) ENGINE_sinecraft.note_on(OP1_VOICE(0), k);
 }
 
 /* Compare energy and slope of equal-length windows. Measuring slope gives
@@ -39,13 +53,13 @@ static Sound hit(const int16_t *k, int velocity)
     return play(0, k, 60);
 }
 
-/* Capture the attack, body and late tail of the same C5 on each pass. */
+/* Capture the attack, body and late tail with the same contact on each pass. */
 enum { WINDOW = 16 * OP1_BLOCK, TAIL_BLOCK = 220 };
 typedef struct { int16_t onset[WINDOW], body[WINDOW], tail[WINDOW]; } Note;
 
 static void capture(Note *take, int midi, const int16_t *k, int velocity)
 {
-    note(0, midi, velocity, k);
+    matched_note(midi, velocity, k);
     int16_t *windows[] = {take->onset, take->body, take->tail};
     const int skip[] = {0, 64, TAIL_BLOCK - 96};
     for (int i = 0; i < 3; i++) {
@@ -154,7 +168,7 @@ static void octave_checks(void)
 /* Check articulation independently of velocity gain, before T2 or effects. */
 static double early_fraction(int midi, int velocity)
 {
-    note(0, midi, velocity, zero);
+    matched_note(midi, velocity, zero);
     Sound onset = play(0, zero, 8);
     play(0, zero, 64);
     return onset.rms / play(0, zero, 32).rms;
@@ -258,7 +272,7 @@ static void morph_checks(void)
     }
     /* After the knob settles, a held note must reach the same age and phase
      * as one that started on the chime setting. */
-    note(0, 72, 127, nether);
+    matched_note(72, 127, nether);
     play(0, nether, TAIL_BLOCK - 100);
     play(0, chime, 100);
     for (int n = 0; n < WINDOW; n += OP1_BLOCK)
@@ -344,7 +358,62 @@ static void transition_check(void)
             for (int n = 0; n < OP1_BLOCK; ++n) hash = (hash ^ (uint16_t)out[n]) * 16777619u;
         }
     }
-    CHECK(hash == 0xd34e5baeu, "timbre transition audio changed: %08x", hash);
+    CHECK(hash == 0x2b4d8492u, "timbre transition audio changed: %08x", hash);
+}
+
+/* Same key, slot, velocity and controls. Each attack should have a different
+ * spectrum, with small level differences and the same pitched body. */
+static void repeat_checks(const int16_t *k, double ratio)
+{
+    int16_t x[WINDOW], previous[WINDOW];
+    double dim = 10, bright = 0, quiet = MAX, loud = 0;
+    for (int i = 0; i < SC_CONTACTS; ++i) {
+        note(0, 72, 118, k);
+        for (int n = 0; n < WINDOW; n += OP1_BLOCK)
+            ENGINE_sinecraft.render(OP1_VOICE(0), x + n, k);
+        CHECK(!i || memcmp(previous, x, sizeof x), "identical consecutive attacks at %d", i);
+        memcpy(previous, x, sizeof x);
+        double color = mode(x, ratio) / mode(x, 1);
+        if (color < dim) dim = color;
+        if (color > bright) bright = color;
+        play(0, k, 48);
+        double level = play(0, k, 64).rms;
+        if (level < quiet) quiet = level;
+        if (level > loud) loud = level;
+    }
+    CHECK(bright > dim * 1.05 && bright < dim * 1.8, "strike range %.3f..%.3f", dim, bright);
+    CHECK(quiet > 4000 && loud < quiet * 1.04, "body changed too much %.1f..%.1f", quiet, loud);
+}
+
+/* Listen only to a held C4 while another slot strikes a key. The simulated
+ * firmware shares the pitch vector between slots, so restore C4 each time. */
+static double response(int midi, int velocity, int damp, const int16_t *driver, int wait)
+{
+    int16_t x[WINDOW];
+    matched_note(60, 118, zero);
+    play(0, zero, 230);
+    if (damp) ENGINE_sinecraft.note_off(OP1_VOICE(0));
+    note(1, midi, velocity, driver);
+    play(1, driver, 1);
+    ENGINE_sinecraft.note_off(OP1_VOICE(1));
+    set_pitch(60);
+    play(0, zero, wait);
+    for (int n = 0; n < WINDOW; n += OP1_BLOCK)
+        ENGINE_sinecraft.render(OP1_VOICE(0), x + n, zero);
+    return partial(x, 60, 2);
+}
+
+static void resonance_checks(void)
+{
+    double dry = response(71, 127, 0, zero, 30);
+    double soft = response(72, 40, 0, zero, 30);
+    double hard = response(72, 127, 0, zero, 30);
+    CHECK(soft > dry + 100 && hard > soft + 300 && hard < dry + 1300,
+          "octave response dry/soft/hard %.0f/%.0f/%.0f", dry, soft, hard);
+    CHECK(response(72, 127, 1, zero, 30) == dry, "damped key excited");
+    CHECK(response(72, 127, 0, nether, 30) == dry, "synth excited piano");
+    CHECK(response(72, 127, 0, zero, 950) == response(71, 127, 0, zero, 950), "sympathetic tail stuck");
+    ENGINE_sinecraft.note_off(OP1_VOICE(0));
 }
 
 static void frame(const int16_t *k, const char *label, int preview)
@@ -423,6 +492,9 @@ int main(int argc, char **argv)
     chime_checks();
     morph_checks();
     transition_check();
+    repeat_checks(zero, 2);
+    repeat_checks(chime, 2.773);
+    resonance_checks();
     screen_checks(argc > 1 && !strcmp(argv[1], "render"));
     page_checks();
     return pt_done();

@@ -15,6 +15,8 @@
 #ifndef __ASSEMBLER__
 #include "op1_plugin.h"
 
+enum { SC_CONTACTS = 16 }; /* repeat period per voice */
+
 extern const op1_engine_t ENGINE_sinecraft;
 extern const op1_screen_t SCREEN_sinecraft;
 

@@ -47,6 +47,10 @@ For Skeleton, try C4, C5 and C6 with white at maximum and the other knobs at zer
 
 Across octaves, each key shares the same piano and chime articulation. The oscillator follows the played pitch, while the timbre tables wrap smoothly back to the same profile an octave higher. Nether beats and Skeleton shimmer follow a narrower range of speeds, with detuning limited in the sub-bass. Blue rounds the edges of its steps over a fraction of a cycle. At the top of the keyboard the engine eases back phase modulation and shifts strike energy to modes that still fit in the output band.
 
+Repeat a single key at the same velocity. Each voice cycles through 16 variations in contact hardness and position. These affect the felt attack, upper-string beating and mallet knock while keeping the fundamental in tune.
+
+For sympathetic resonance, hold C4 on the piano, then tap C5 or G4. A shared harmonic swells briefly in the held note. Try B4 instead to hear the difference. The response uses the existing strings and needs no extra voice. In the demo, Space holds the dampers open until you release it.
+
 ## Build and check
 
 From `synth_sdk/`:

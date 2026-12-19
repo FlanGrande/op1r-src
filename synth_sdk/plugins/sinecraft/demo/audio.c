@@ -62,16 +62,27 @@ void press(int source, int note, int velocity)
     ENGINE_sinecraft.note_on(OP1_VOICE(v), host_knobs[0]);
 }
 
+/* T2 still owns the release. Stop accepting new sympathetic strikes
+ * only when the damper returns, including on pedal-up and loop stop. */
+static void damp(int slot)
+{
+    if (!slots[slot].held) return;
+    slots[slot].held = 0;
+    ENGINE_sinecraft.note_off(OP1_VOICE(slot));
+}
+
 void release(int source)
 {
-    for (int i = 0; i < OP1_VOICES; i++) if (slots[i].source == source && slots[i].held == 2)
-        slots[i].held = sustain && source < PLAYER;
+    for (int i = 0; i < OP1_VOICES; i++) if (slots[i].source == source && slots[i].held == 2) {
+        if (sustain && source < PLAYER) slots[i].held = 1;
+        else damp(i);
+    }
 }
 
 void pedal(int on)
 {
     sustain = on;
-    if (!on) for (int i = 0; i < OP1_VOICES; i++) if (slots[i].held == 1) slots[i].held = 0;
+    if (!on) for (int i = 0; i < OP1_VOICES; i++) if (slots[i].held == 1) damp(i);
 }
 
 int lit_key(int note)
@@ -84,14 +95,14 @@ void loop(int on)
 {
     looping = on;
     cursor = 0;
-    for (int i = 0; i < OP1_VOICES; ++i) if (slots[i].source >= PLAYER) slots[i].held = 0;
+    for (int i = 0; i < OP1_VOICES; ++i) if (slots[i].source >= PLAYER) damp(i);
 }
 
 void stop_all(void)
 {
     loop(0);
     pedal(0);
-    for (int i = 0; i < OP1_VOICES; ++i) slots[i].held = 0;
+    for (int i = 0; i < OP1_VOICES; ++i) damp(i);
 }
 
 /* Four bars, three sustained voices and a little descending answer. */

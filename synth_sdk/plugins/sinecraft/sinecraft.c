@@ -26,6 +26,24 @@ typedef struct {
     const uint32_t *glide;
 } Layer;
 
+/* One contact per strike, never per block. Balanced pairs keep repeated
+ * notes centred on the original voicing. Offset the six physical slots so
+ * that both retriggering one voice and rotating the allocator vary the hit. */
+typedef struct { int8_t hardness, position; } Contact;
+static const Contact contacts[] = {
+    {  2,-12}, {  9,  4}, { -7,  8}, {  5, -5},
+    {-10, -3}, {  3, 10}, { -4,-11}, {  8, -6},
+    { -2, 12}, { -9, -4}, {  7, -8}, { -5,  5},
+    { 10,  3}, { -3,-10}, {  4, 11}, { -8,  6}
+};
+_Static_assert(sizeof contacts / sizeof *contacts == SC_CONTACTS, "contact cycle");
+
+typedef struct {
+    int pitch;
+    int16_t drive[4], level[4]; /* sympathetic energy in the first four modes */
+    int active;
+} Strings;
+
 /* Slow state lives outside the 32-byte scratchpad. Only render writes it:
  * note_on can be interrupted, so publish a new strike with a single store. */
 typedef struct {
@@ -35,16 +53,26 @@ typedef struct {
     int age, board, seam;
     int bar, ratio;
     uint32_t felt;
+    Contact contact;
+    uint32_t string_phase;
+    Strings strings;
     Resonator res;
 } Control;
 static Control controls[OP1_VOICES];
 static volatile uint32_t strikes[OP1_VOICES];
+static volatile uint32_t released[OP1_VOICES];
 volatile uint32_t sc_meter[OP1_VOICES];
 
 static void start(void *self, const int16_t *params)
 {
     (void)params;
     strikes[op1_voice_index(self)]++;
+}
+
+static void stop(void *self)
+{
+    int id = op1_voice_index(self);
+    released[id] = strikes[id];
 }
 
 static int approach(int old, int target)
@@ -319,6 +347,52 @@ static const Key *key_at(int pitch, const Key **next, int *frac)
 
 enum { SETTLED = 168 };
 
+/* Only the audio thread touches the resonators. At a new hammer strike,
+ * look for the lowest partial shared with each already held piano key.
+ * A 1/128 tolerance admits tempered fifths and fourths, not semitones.
+ * Use reduced pitch units to leave headroom for the harmonic products. */
+static void excite(int id, int pitch, int force)
+{
+    if (pitch <= 0 || !force) return;
+    int incoming = pitch >> 6;
+    for (int i = 0; i < OP1_VOICES; ++i) {
+        Control *other = &controls[i];
+        Strings *s = &other->strings;
+        if (i == id || other->age < 2 || !s->pitch || other->seen != strikes[i] ||
+            released[i] == other->seen) continue;
+        int match = 0;
+        for (int h = 1; h <= 4 && !match; ++h) {
+            int target = h * s->pitch;
+            for (int n = 1; n <= 4; ++n) {
+                int diff = n * incoming - target;
+                if (diff < -(target >> 7)) continue;
+                if (diff <= (target >> 7)) {
+                    int kick = op1_mul16(force, 1650 - 150*h - 200*n);
+                    int total = s->drive[h-1] + kick;
+                    s->drive[h-1] = total > 1500 ? 1500 : total;
+                    s->active = match = 1;
+                }
+                break;
+            }
+        }
+    }
+}
+
+/* A shared string blooms over ~20 ms and fades over ~350 ms. Its own
+ * voice still supplies phase, pitch tracking, band limiting and T2. */
+static void sympathetic(Strings *s, int *key)
+{
+    s->active = 0;
+    for (int i = 0; i < 4; ++i) {
+        int d = s->drive[i], y = s->level[i];
+        y += (d-y) >> 4;
+        s->drive[i] = d - ((d+255) >> 8);
+        s->level[i] = y;
+        s->active |= y | d;
+        key[i] += y;
+    }
+}
+
 /* Let the octave speak before the string body, then let each partial
  * settle at its own level. The upper strings beat at different rates
  * derived from the running sub phase, not a global LFO. */
@@ -544,6 +618,10 @@ static __attribute__((noinline)) void resonate(Control *c, int16_t *out, const i
     }
     int level = op1_mul16(mix, vel);
     int tap = op1_mul16(op1_mul16(level, 9830 + op1_mul16(22938, touch)), s->tap);
+    /* A harder mallet adds bite. Moving the contact point trades the two
+     * woody modes against each other without changing the bar's pitch. */
+    int pos = c->contact.position;
+    tap += op1_mul16(tap, c->contact.hardness * 384);
     int bloom = op1_mul16(op1_mul16(level, touch), op1_mul16(32767-c->mallet, s->bloom >> 8));
     int tail = op1_mul16(level, op1_mul16(s->rise, s->tail >> 8));
     s->active = tap | bloom | tail;
@@ -554,8 +632,8 @@ static __attribute__((noinline)) void resonate(Control *c, int16_t *out, const i
     int lost_wood = 32768 - bandlimit(32768, pitch, 351000000, 11);
     int target[MODES] = {
         op1_mul16(op1_mul16(tap, 4508), 32768-lost_bar),
-        bandlimit(op1_mul16(tap, 3780 + (lost_bar >> 4)), pitch, 351000000, 11),
-        bandlimit(op1_mul16(tap, 2142 + (lost_bar >> 4)), pitch, 293000000, 11),
+        bandlimit(op1_mul16(tap, 3780 + pos*45 + (lost_bar >> 4)), pitch, 351000000, 11),
+        bandlimit(op1_mul16(tap, 2142 - pos*30 + (lost_bar >> 4)), pitch, 293000000, 11),
         op1_mul16(tap, 1540 + (lost_bar >> 5) + (lost_wood >> 4)),
         bandlimit(op1_mul16(bloom, 3570 + (lost_glass >> 5)), pitch, 486000000, 12),
         bandlimit(op1_mul16(bloom, 2688), pitch, 239000000, 11),
@@ -611,7 +689,8 @@ static void render(void *self, int16_t *out, const int16_t *params)
     int id = op1_voice_index(self);
     Control *c = &controls[id];
     uint32_t strike = strikes[id];
-    if (c->seen != strike) {
+    int fresh = c->seen != strike;
+    if (fresh) {
         c->seen = strike;
         v->phase = v->twin = v->sub = 0;
         v->rng = 0x34ce21u + 0x9e3779b9u * (id + strike * 7u);
@@ -623,9 +702,14 @@ static void render(void *self, int16_t *out, const int16_t *params)
         c->mallet = c->hammer = 32767;
         c->age = c->board = 0;
         c->seam = INT32_MIN;
-        c->felt = 0x5f730abdu ^ (uint32_t)OP1_PITCH_INC[0] ^ (id * 0x9e3779b9u);
+        uint32_t take = (strike + id * 5u) % SC_CONTACTS;
+        c->contact = contacts[take];
+        c->string_phase = 0;
+        c->strings.active = 0;
+        for (int i = 0; i < 4; ++i) c->strings.drive[i] = c->strings.level[i] = 0;
+        c->felt = 0x5f730abdu ^ (uint32_t)OP1_PITCH_INC[0] ^ (take * 0x9e3779b9u);
         c->res.cycles = 0;
-        c->res.rng = 0x5462864du + id * 127u;
+        c->res.rng = 0x5462864du + take * 127u;
         c->res.bloom = c->res.tail = 32767 * 256;
         c->res.tap = c->res.rise = c->res.noise = c->res.active = 0;
         for (int i = 0; i < MODES; ++i) c->res.gain[i] = 0;
@@ -650,6 +734,8 @@ static void render(void *self, int16_t *out, const int16_t *params)
     int synth = red - (overlap - (overlap >> 1));
 
     int pitch = OP1_PITCH_INC[0];
+    c->strings.pitch = piano && pitch > 0 ? pitch >> 6 : 0;
+    if (fresh && piano) excite(id, pitch, op1_mul16(piano, vel));
     int voice = voice_pitch(pitch);
     int spread = motion_pitch(voice, pitch);
     uint32_t drift_step = (spread >> SC_SUB_SHIFT) - ((uint32_t)pitch >> SC_SUB_SHIFT);
@@ -665,6 +751,7 @@ static void render(void *self, int16_t *out, const int16_t *params)
         k = key_at(voice, &next, &frac);
         if (c->attack < 32767) {
             int rise = blend(k->rise, next->rise, frac);
+            rise += op1_mul16(rise, c->contact.hardness * 224);
             c->attack += op1_mul16(rise, 22528 + op1_mul16(vel, 10240));
             if (c->attack > 32767) c->attack = 32767;
         }
@@ -672,6 +759,7 @@ static void render(void *self, int16_t *out, const int16_t *params)
             int force = op1_mul16(op1_mul16(vel, touch), piano);
             int tap = (mallet * 3 + hammer) >> 2;
             impact = op1_mul16(op1_mul16(force, tap), blend(k->impact, next->impact, frac));
+            impact += op1_mul16(impact, c->contact.position * 420);
         }
         int bloom = blend(k->bloom, next->bloom, frac);
         piano = op1_mul16(op1_mul16(piano, c->attack), 32767 - op1_mul16(bloom, hammer));
@@ -689,7 +777,17 @@ static void render(void *self, int16_t *out, const int16_t *params)
     int w = share(chime, strength), r = share(synth, strength);
     int p = piano ? 32767 - w - r : 0;
     int key[7] = {0};
-    if (p) strings(key, k, next, frac, c->age, touch, sin, v->sub + c->drift);
+    if (p) {
+        strings(key, k, next, frac, c->age, touch, sin, v->sub + c->drift + c->string_phase);
+        int bite = op1_mul16(hammer, c->contact.hardness * 320);
+        key[1] += op1_mul16(key[1], bite);
+        key[2] += op1_mul16(key[2], bite + op1_mul16(hammer, c->contact.position * 224));
+        key[3] += op1_mul16(key[3], bite * 2);
+    }
+    /* Vary only the spacing of the piano's beating partial pairs (up to
+     * +/-9.4%). Advance even when muted. The root and Nether stay in tune. */
+    c->string_phase += (spread >> SC_SUB_SHIFT) * c->contact.position;
+    if (c->strings.active) sympathetic(&c->strings, key);
     int twin_gain = op1_mul16(p, key[0] >> 4);
     int root = op1_mul16(p, key[0]) - twin_gain;
     int second = op1_mul16(p, key[1]);
@@ -706,6 +804,7 @@ static void render(void *self, int16_t *out, const int16_t *params)
     root += op1_mul16(w, 14000);
     second += op1_mul16(strike_gain, hit.octave);
     int bar = op1_mul16(op1_mul16(strike_gain, touch), hit.bar);
+    bar += op1_mul16(bar, op1_mul16(hammer, c->contact.hardness * 352));
 
     /* Subwoofer Lullaby: two clusters of beating lines, strongest around
      * the root and octave. A brighter reed-like third settles after onset. */
@@ -814,4 +913,4 @@ static void render(void *self, int16_t *out, const int16_t *params)
     sc_meter[id] = ((sc_meter[id] + 0x01000000u) & 0xff000000u) | ((strike & 255u) << 16) | peak;
 }
 
-const op1_engine_t ENGINE_sinecraft = { start, render, 0, {0, 0, 0, 0} };
+const op1_engine_t ENGINE_sinecraft = { start, render, stop, {0, 0, 0, 0} };

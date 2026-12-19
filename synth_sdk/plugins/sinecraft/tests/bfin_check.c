@@ -115,9 +115,23 @@ void check(void)
             }
         }
     }
+    unsigned ignored[2] = {0};
+    /* Overlapping C4, C5, G4 and F4. Damp the voices, then reuse the
+     * slots while their resonances are still active. */
+    static const int chord[] = {12740000,25480000,19089000,17006000};
+    for (int b = 0; b < 240; ++b) {
+        for (int v = 0; v < 4; ++v) {
+            if (b < v*24) continue;
+            if (b == 86 + v*7) {
+                ref_engine.note_off(OP1_VOICE(v));
+                ENGINE_sinecraft.note_off(OP1_VOICE(v));
+            }
+            for (int i = 0; i < OP1_BLOCK; ++i) inc[i] = chord[v];
+            compare(b, v, presets[0], b == v*24 || b == 128 + v*12 ? 118 : 0, ignored);
+        }
+    }
     /* Alternate held notes, arbitrary glide and a single changed pitch
      * anywhere in a block. Vary the bend lookup independently per voice. */
-    unsigned ignored[2] = {0};
     int16_t knobs[8] = {0};
     for (int b = 0; b < 768; ++b) {
         for (int v = 0; v < OP1_VOICES; ++v) {
